@@ -1,0 +1,17 @@
+MÚSICA LIBRE - Android (APK)
+
+OPCIÓN A - Sin instalar nada (GitHub):
+1) Crea un repositorio en github.com y sube TODO el contenido de esta carpeta
+   (incluida la carpeta oculta .github).
+2) Ve a la pestaña "Actions" > "Build APK" > "Run workflow" (o se ejecuta solo al subir).
+3) Al terminar (unos 3-5 min) abre la ejecución y descarga "MusicaLibre-APK" abajo en Artifacts.
+4) Descomprime, pasa app-debug.apk al teléfono e instálalo (permite "instalar apps desconocidas").
+
+OPCIÓN B - Android Studio:
+Abre esta carpeta > espera la sincronización > Build > Build APK(s).
+El archivo queda en app/build/outputs/apk/debug/app-debug.apk
+
+Notas:
+- Bloquea anuncios y rastreadores; en YouTube salta y oculta anuncios.
+- Mantiene la música sonando con la pantalla apagada (notificación fija).
+- Si YouTube cambia algo y se cuela un anuncio, hay que actualizar el script.
