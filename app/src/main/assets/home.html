@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Nueva pestaña</title>
+<style>
+body{margin:0;min-height:100vh;background:radial-gradient(circle at 50% 0,#1d3a2a,#0b0b0b 60%);color:#fff;font-family:system-ui,Segoe UI,sans-serif;display:flex;flex-direction:column;align-items:center;padding:8vh 16px 20px}
+h1{font-size:44px;margin:0 0 6px}h1 span{color:#1ed760}
+p{color:#9aa;margin:0 0 28px}
+form{display:flex;gap:8px;width:min(640px,100%);margin-bottom:36px}
+input,select{background:#222;border:2px solid transparent;color:#fff;border-radius:999px;padding:14px 18px;font-size:16px;outline:none}
+input{flex:1;min-width:0}input:focus{border-color:#1ed760}
+button{background:#1ed760;border:0;border-radius:999px;padding:0 24px;font-weight:700;font-size:15px;cursor:pointer}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;width:min(760px,100%)}
+.tiles a{background:#1a1a1a;border-radius:12px;padding:22px 14px;text-align:center;color:#fff;text-decoration:none;font-weight:600}
+.tiles a:hover{background:#2a2a2a}.tiles small{display:block;color:#889;font-weight:400;margin-top:6px}
+</style></head>
+<body>
+<h1>🎵 Música <span>Libre</span></h1>
+<p>Navegador con bloqueo de anuncios y rastreadores</p>
+<form id="f">
+ <input id="q" placeholder="¿Qué quieres escuchar?" autofocus autocomplete="off">
+ <select id="e">
+  <option value="https://music.youtube.com/search?q=">YouTube Music</option>
+  <option value="https://www.youtube.com/results?search_query=">YouTube</option>
+  <option value="https://soundcloud.com/search?q=">SoundCloud</option>
+  <option value="https://search.brave.com/search?q=">Web</option>
+ </select><button>Buscar</button>
+</form>
+<div class="tiles">
+ <a href="https://music.youtube.com">▶ YouTube Music<small>Catálogo completo</small></a>
+ <a href="https://www.youtube.com">📺 YouTube<small>Videos y mixes</small></a>
+ <a href="https://soundcloud.com">☁ SoundCloud<small>Independientes y remixes</small></a>
+ <a href="https://audius.co">🎧 Audius<small>Música abierta</small></a>
+ <a href="https://www.mixcloud.com">🎚 Mixcloud<small>DJ sets</small></a>
+ <a href="https://bandcamp.com">💿 Bandcamp<small>Artistas</small></a>
+</div>
+<script>
+document.getElementById('f').onsubmit=e=>{e.preventDefault();const q=document.getElementById('q').value.trim();if(q)location.href=document.getElementById('e').value+encodeURIComponent(q)};
+</script></body></html>
