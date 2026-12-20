@@ -3,8 +3,11 @@ package com.hector.musicalibre;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -22,11 +25,15 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
+
+import org.json.JSONObject;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
@@ -36,7 +43,9 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 public class MainActivity extends Activity {
+    static MainActivity inst;
     static final String HOME = "file:///android_asset/home.html";
+    static final int C1 = 0xFF124346, C2 = 0xFF125553, C3 = 0xFF127170, C4 = 0xFF17A192, C5 = 0xFF20DBC1;
 
     // Mantiene la página "visible" para que el audio no se pause con la pantalla apagada
     static final String VIS_JS = """
@@ -63,62 +72,123 @@ public class MainActivity extends Activity {
         },400)})();
         """;
 
+    // Lee qué está sonando (título, artista, si reproduce)
+    static final String STATE_JS = """
+        (()=>{const m=navigator.mediaSession&&navigator.mediaSession.metadata;
+        const v=document.querySelector('video')||document.querySelector('audio');
+        return {t:(m&&m.title)||document.title,a:(m&&m.artist)||'',p:!!(v&&!v.paused&&!v.ended),h:!!v};})()
+        """;
+
+    static final String SEL_NEXT = ".next-button, .ytp-next-button, .skipControl__next, button[aria-label='Next'], button[aria-label='Next song'], button[aria-label='Siguiente']";
+    static final String SEL_PREV = ".previous-button, .ytp-prev-button, .skipControl__previous, button[aria-label='Previous'], button[aria-label='Previous song'], button[aria-label='Anterior']";
+    static final String MEDIA = "const v=document.querySelector('video')||document.querySelector('audio');";
+
     WebView web;
     WebChromeClient chrome;
     EditText addr;
-    TextView shield;
+    TextView shieldTxt;
+    ProgressBar progress;
     FrameLayout root;
     View customView;
     WebChromeClient.CustomViewCallback customCb;
     final Set<String> hosts = new HashSet<>();
     volatile int blocked = 0;
     volatile boolean pending = false;
+    boolean serviceStarted = false;
     final Handler ui = new Handler(Looper.getMainLooper());
+
+    final Runnable poll = new Runnable() {
+        @Override public void run() {
+            web.evaluateJavascript(STATE_JS, v -> {
+                if (v != null && v.startsWith("{")) {
+                    try {
+                        JSONObject o = new JSONObject(v);
+                        onMedia(o.optBoolean("h"), o.optBoolean("p"), o.optString("t"), o.optString("a"));
+                    } catch (Exception ignored) {}
+                }
+            });
+            ui.postDelayed(this, 1500);
+        }
+    };
 
     int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
 
-    Button btn(String t) {
-        Button b = new Button(this);
-        b.setText(t); b.setTextColor(Color.WHITE); b.setTextSize(16);
-        b.setBackgroundColor(Color.TRANSPARENT);
-        b.setMinWidth(0); b.setMinimumWidth(0); b.setPadding(dp(8), 0, dp(8), 0);
+    GradientDrawable rr(int color, int radiusDp) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color); g.setCornerRadius(dp(radiusDp));
+        return g;
+    }
+
+    ImageButton ib(int res) {
+        ImageButton b = new ImageButton(this);
+        b.setImageResource(res);
+        b.setColorFilter(C5);
+        b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x4420DBC1), null, null));
+        b.setPadding(dp(10), dp(10), dp(10), dp(10));
         return b;
     }
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        inst = this;
         loadHosts();
 
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setBackgroundColor(0xFF101010);
+        col.setBackgroundColor(C1);
 
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackgroundColor(0xFF2B2B2B);
-        bar.setPadding(dp(4), dp(2), dp(8), dp(2));
+        bar.setBackgroundColor(C1);
+        bar.setPadding(dp(4), dp(6), dp(10), dp(6));
 
-        Button bk = btn("◀"), rl = btn("⟳"), hm = btn("🏠");
+        ImageButton bk = ib(R.drawable.ic_back), rl = ib(R.drawable.ic_reload), hm = ib(R.drawable.ic_home);
+
         addr = new EditText(this);
         addr.setSingleLine(true);
         addr.setHint("Busca o escribe una dirección");
-        addr.setHintTextColor(0xFF888888);
+        addr.setHintTextColor(0x99FFFFFF & 0x00FFFFFF | 0x99000000 | (C4 & 0x00FFFFFF));
         addr.setTextColor(Color.WHITE);
         addr.setTextSize(14);
+        addr.setBackground(rr(C2, 22));
+        addr.setPadding(dp(14), 0, dp(14), 0);
+        addr.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_search, 0, 0, 0);
+        addr.setCompoundDrawableTintList(ColorStateList.valueOf(C4));
+        addr.setCompoundDrawablePadding(dp(8));
         addr.setImeOptions(EditorInfo.IME_ACTION_GO);
         addr.setSelectAllOnFocus(true);
-        shield = new TextView(this);
-        shield.setText("🛡 0");
-        shield.setTextColor(0xFF1ED760);
-        shield.setTextSize(12);
-        shield.setPadding(dp(8), 0, 0, 0);
+
+        LinearLayout pill = new LinearLayout(this);
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        pill.setBackground(rr(C3, 16));
+        pill.setPadding(dp(8), dp(5), dp(10), dp(5));
+        ImageView sh = new ImageView(this);
+        sh.setImageResource(R.drawable.ic_shield);
+        sh.setColorFilter(C5);
+        shieldTxt = new TextView(this);
+        shieldTxt.setText("0");
+        shieldTxt.setTextColor(C5);
+        shieldTxt.setTextSize(12);
+        shieldTxt.setPadding(dp(4), 0, 0, 0);
+        pill.addView(sh);
+        pill.addView(shieldTxt);
 
         bar.addView(bk); bar.addView(rl); bar.addView(hm);
-        bar.addView(addr, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        bar.addView(shield);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(0, dp(42), 1);
+        alp.setMargins(dp(4), 0, dp(8), 0);
+        bar.addView(addr, alp);
+        bar.addView(pill);
+
+        progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progress.setMax(100);
+        progress.setProgressTintList(ColorStateList.valueOf(C5));
+        progress.setProgressBackgroundTintList(ColorStateList.valueOf(C1));
+        progress.setVisibility(View.GONE);
 
         web = new WebView(this);
+        web.setBackgroundColor(C1);
         col.addView(bar, new LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(progress, new LinearLayout.LayoutParams(-1, dp(3)));
         col.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
         root = new FrameLayout(this);
         root.addView(col, new FrameLayout.LayoutParams(-1, -1));
@@ -142,7 +212,7 @@ public class MainActivity extends Activity {
                     blocked++;
                     if (!pending) {
                         pending = true;
-                        ui.postDelayed(() -> { pending = false; shield.setText("🛡 " + blocked); }, 400);
+                        ui.postDelayed(() -> { pending = false; shieldTxt.setText(String.valueOf(blocked)); }, 400);
                     }
                     return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
                 }
@@ -164,6 +234,10 @@ public class MainActivity extends Activity {
         });
 
         chrome = new WebChromeClient() {
+            @Override public void onProgressChanged(WebView v, int p) {
+                progress.setProgress(p);
+                progress.setVisibility(p < 100 ? View.VISIBLE : View.GONE);
+            }
             @Override public void onShowCustomView(View v, CustomViewCallback cb) {
                 if (customView != null) { cb.onCustomViewHidden(); return; }
                 customView = v; customCb = cb;
@@ -196,10 +270,34 @@ public class MainActivity extends Activity {
 
         if (Build.VERSION.SDK_INT >= 33)
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1);
-        try { startForegroundService(new Intent(this, MusicService.class)); } catch (Exception ignored) {}
 
         Uri d = getIntent().getData();
         web.loadUrl(d != null ? d.toString() : HOME);
+        ui.postDelayed(poll, 1500);
+    }
+
+    /** Se llama cada 1.5 s con lo que suena en la página. */
+    void onMedia(boolean has, boolean playing, String t, String a) {
+        if (has && playing && !serviceStarted) {
+            serviceStarted = true;
+            try { startForegroundService(new Intent(this, MusicService.class)); } catch (Exception ignored) {}
+        }
+        if (MusicService.inst != null) MusicService.inst.update(t, a, playing);
+    }
+
+    /** Controles desde la notificación / pantalla de bloqueo. */
+    void control(String c) {
+        runOnUiThread(() -> {
+            String js;
+            switch (c) {
+                case "play": js = "(()=>{" + MEDIA + "if(v)v.play();})()"; break;
+                case "pause": js = "(()=>{" + MEDIA + "if(v)v.pause();})()"; break;
+                case "next": js = "(()=>{const b=document.querySelector(\"" + SEL_NEXT + "\");if(b)b.click();})()"; break;
+                case "prev": js = "(()=>{const b=document.querySelector(\"" + SEL_PREV + "\");if(b)b.click();else{" + MEDIA + "if(v)v.currentTime=0;}})()"; break;
+                default: return;
+            }
+            web.evaluateJavascript(js, null);
+        });
     }
 
     void showUrl(String url) {
@@ -236,8 +334,16 @@ public class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        if (customView != null) { chrome.onHideCustomView(); }
+        if (customView != null) chrome.onHideCustomView();
         else if (web.canGoBack()) web.goBack();
-        else super.onBackPressed();
+        else moveTaskToBack(true); // la música sigue; ciérrala desde la notificación
+    }
+
+    @Override protected void onDestroy() {
+        ui.removeCallbacks(poll);
+        inst = null;
+        stopService(new Intent(this, MusicService.class));
+        web.destroy();
+        super.onDestroy();
     }
 }

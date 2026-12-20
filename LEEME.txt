@@ -15,3 +15,10 @@ Notas:
 - Bloquea anuncios y rastreadores; en YouTube salta y oculta anuncios.
 - Mantiene la música sonando con la pantalla apagada (notificación fija).
 - Si YouTube cambia algo y se cuela un anuncio, hay que actualizar el script.
+
+NOVEDADES v1.1
+- Paleta teal (#124346, #125553, #127170, #17a192, #20dbc1) e iconos vectoriales.
+- Icono propio de la app en la pantalla de inicio.
+- Notificacion de reproduccion con titulo/artista y botones Anterior, Pausa/Play, Siguiente y Cerrar
+  (tambien en la pantalla de bloqueo).
+- Requiere Android 8.0 o superior. Acepta el permiso de notificaciones al abrir.
