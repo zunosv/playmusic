@@ -204,7 +204,7 @@ class NativePlayer(private val host:MainActivity){
         }
     }
     private fun page(index:Int){
-        screen=index;js("tab="+tabs[index].quote()+";scheduleWarm()")
+        screen=index;js("tab="+tabs[index].quote()+";scheduleWarm();render()")
     }
     private fun updatePosition(){
         if(dragging)return

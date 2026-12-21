@@ -99,7 +99,7 @@ async function refresh(force=false){
  const cache=selections.get(key);
  feed=cache&&Date.now()-cache.time<MAX_AGE?cache.rows:[];
  feedState=key?'Cargando '+key+' desde YouTube Music…':'Cargando música…';
- if(tab==='Principal')render();
+ render();
  if(!force&&feed.length&&Date.now()-cache.time<FRESH){scheduleWarm();return}
  const items=key?await loadTab(key):await catalog('search','éxitos música latina canciones oficiales');
  if(!key&&items.length)remember('',items);
@@ -108,7 +108,7 @@ async function refresh(force=false){
 
  feed=items;
  feedState=items.length?'':items.reason||'YouTube Music no devolvió canciones para «'+key+'». Prueba otra pestaña o vuelve a intentarlo.';
- if(tab==='Principal')render()
+ render()
 }
 let tab='Principal',serial=0,current,queue=[],player,ready=false,playing=false,query='',results=[],notice='';
 function unique(list){return [...new Map(list.map(t=>[t.id,t])).values()]}
@@ -157,7 +157,7 @@ async function search(q){
  if(ticket!==serial)return;
  results=hits;
  notice=hits.length?'':hits.reason;
- if(tab==='Buscar')render()
+ render()
 }
 let repeat=false,shuffle=false,seeking=false;
 let mixId=0,loading=false,source='';
