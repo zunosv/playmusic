@@ -1,7 +1,7 @@
-PlayMusic 3.1 • Android 8+
-Compilación: JDK 17, Gradle 8.7, Android SDK 34. GitHub Actions > Build APK > MusicaLibre-APK.
-Interfaz Android con Kotlin y Compose. Room guarda favoritos, historial y listas e importa los datos de 2.6 si se conservan al actualizar. Coil guarda portadas en memoria y disco. Biblioteca permite abrir un archivo de audio mediante el selector de Android y Media3.
-El catálogo público y la reproducción integrada de YouTube usan WebView y necesitan conexión. No se extraen pistas de audio de YouTube. El filtro de dominios no garantiza eliminar anuncios. La disponibilidad, el segundo plano y las recomendaciones dependen del servicio. Las pestañas usan resultados en caché hasta 24 h. La precarga consume datos.
-Una compilación debug con firma distinta no puede instalarse sobre la anterior. Desinstalar borra los datos.
-La APK de pruebas 3.1 utiliza el identificador independiente com.hector.musicalibre.native31 para coexistir con 2.6 y 3.0. Cada instalación mantiene una biblioteca separada. La importación solo se aplica cuando se conserva el identificador, la firma y el almacenamiento de la app anterior.
-Al tocar una canción de una categoría, se inicia una cola desde ese tema. Se prioriza la radio pública de YouTube y se amplía con canciones relacionadas en línea. Reproducir todo conserva el orden de la pestaña.
+PlayMusic 4.0 • Android 8+
+Versión de prueba independiente. GitHub Actions > Build APK > MusicaLibre-APK. Compilación local con JDK 17, Gradle 8.7 y Android SDK 34.
+
+En Principal, desliza las páginas de portadas. Toca un tema para iniciar una radio o usa Reproducir todo para mantener el orden. Se prioriza el último ambiente visitado al precargar. El ahorro de datos del navegador, si está disponible, desactiva la precarga.
+Desliza el reproductor pequeño hacia arriba para abrirlo. Desliza hacia los lados para cambiar de tema. En la portada, desliza hacia arriba para abrir la cola o hacia abajo para minimizar. Arrastra el tirador de una fila y suéltalo en otra posición. La cruz quita temas pendientes. Guarda la cola para volver a escucharla desde Biblioteca.
+Biblioteca usa Room para listas, favoritos e historial. Coil almacena portadas en memoria y disco. La edición 4.0 usa una biblioteca propia con el identificador com.hector.musicalibre.native40. No importa datos de otras instalaciones.
+Interfaz original en Kotlin y Compose. Usa Media3 para archivos del dispositivo. Las consultas públicas y la reproducción integrada de YouTube requieren WebView e internet. Los resultados pueden variar y no se sustituyen por música local. El proveedor puede limitar el segundo plano, la inserción o la disponibilidad de un tema. El filtro de dominios no elimina necesariamente los anuncios.

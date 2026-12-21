@@ -27,6 +27,18 @@ function warmCovers(rows){
  if(navigator.connection?.saveData)return;
  preview.push(...rows.slice(0,6).map(t=>t.id));render()
 }
+function jumpTo(id){
+ const t=queue.find(x=>x.id===id);
+ if(t)playTrack(t)
+}
+function editQueue(id,offset){
+ const i=queue.findIndex(t=>t.id===id);
+ if(i<0||(!offset&&id===current?.id))return;
+ ++mixId;loading=false;
+ const [track]=queue.splice(i,1);
+ if(offset)queue.splice(Math.max(0,Math.min(i+offset,queue.length)),0,track);
+ render()
+}
 function playList(items,index,label){
  if(!items.length||!items[index])return;
  ++mixId;loading=false;source=label;queue=items;playTrack(items[index])
@@ -61,10 +73,10 @@ function remember(k,rows){
 }
 function scheduleWarm(delay=350){
  clearTimeout(warmTimer);
- if(!foreground||document.hidden||running)return;
+ if(!foreground||document.hidden||running||navigator.connection?.saveData)return;
  warmTimer=setTimeout(()=>{
   if(!foreground||document.hidden||running||tab!=='Principal')return;
-  const k=categories.find(k=>!attempted.has(k)&&Date.now()-(selections.get(k)?.time||0)>=FRESH);
+  const k=[...new Set([localStorage.lastMood,...categories])].find(k=>categories.includes(k)&&!attempted.has(k)&&Date.now()-(selections.get(k)?.time||0)>=FRESH);
   if(k)loadTab(k,true);
  },delay)
 }
@@ -95,6 +107,7 @@ function loadTab(k,background=false){
 }
 async function refresh(force=false){
  const id=++feedToken,key=mood;
+ if(key)try{localStorage.lastMood=key}catch(e){}
  pageIndex=0;
  const cache=selections.get(key);
  feed=cache&&Date.now()-cache.time<MAX_AGE?cache.rows:[];

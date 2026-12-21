@@ -11,11 +11,11 @@ android {
         applicationId 'com.hector.musicalibre'
         minSdk 26
         targetSdk 34
-        versionCode 12
-        versionName "3.1"
+        versionCode 13
+        versionName "4.0"
     }
     // Keep the test build separate from the previous debug signing identity.
-    buildTypes { debug { applicationIdSuffix '.native31' } }
+    buildTypes { debug { applicationIdSuffix '.native40' } }
     buildFeatures { compose true; buildConfig true }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -29,6 +29,7 @@ dependencies {
     implementation platform('androidx.compose:compose-bom:2024.06.00')
     implementation 'androidx.compose.material3:material3'
     implementation 'androidx.compose.material:material-icons-core'
+    implementation "androidx.compose.material:material-icons-extended"
     implementation 'androidx.compose.foundation:foundation'
     implementation 'androidx.room:room-ktx:2.6.1'
     kapt 'androidx.room:room-compiler:2.6.1'
