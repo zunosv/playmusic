@@ -29,7 +29,9 @@ public class MainActivity extends Activity {
         getWindow().setNavigationBarColor(0xff101012);
         web = new WebView(this);
         web.setBackgroundColor(0xff09090b);
-        setContentView(web);
+        root=new android.widget.FrameLayout(this);
+        root.addView(web);
+        setContentView(root);
         WebSettings s = web.getSettings();
         agent=s.getUserAgentString();
         s.setJavaScriptEnabled(true);
@@ -40,6 +42,11 @@ public class MainActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 if (!r.isForMainFrame()) return !"https".equals(r.getUrl().getScheme());
+                if ("playmusic".equals(r.getUrl().getScheme()) && "mood".equals(r.getUrl().getHost())
+                        && HOME.equals(v.getUrl())) {
+                    v.post(()->{if(!isDestroyed())loadMood(r.getUrl());});
+                    return true;
+                }
                 if ("playmusic".equals(r.getUrl().getScheme()) && "catalog".equals(r.getUrl().getHost())
                         && HOME.equals(v.getUrl())) {
                     v.post(()->{if(!isDestroyed())renderSearch(r.getUrl());});
@@ -116,6 +123,78 @@ public class MainActivity extends Activity {
     }
 
     private volatile String agent;
+    private WebView moodView;
+    private int moodTicket;
+    private String moodScript;
+    private android.widget.FrameLayout root;
+
+    void finishMood(int ticket,String json){
+        if(moodView==null||ticket!=moodTicket)return;
+        WebView view=moodView;
+        moodView=null;
+        root.removeView(view);
+        view.stopLoading();
+        view.destroy();
+        web.evaluateJavascript("catalogDone("+ticket+","+JSONObject.quote(json)+")",null);
+    }
+
+    void loadMood(Uri request){
+        String name=request.getQueryParameter("q");
+        int ticket;
+        try{ticket=Integer.parseInt(request.getQueryParameter("id"));}catch(Exception e){return;}
+        if(name==null||name.length()>40||ticket<=0)return;
+        if(moodView!=null)finishMood(moodTicket,"[]");
+        moodTicket=ticket;
+        WebView v=new WebView(this);
+        moodView=v;
+        v.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        v.setFocusable(false);
+        v.setClickable(false);
+        root.addView(v,0,new android.widget.FrameLayout.LayoutParams(-1,-1));
+        try(BufferedReader reader=new BufferedReader(new InputStreamReader(getAssets().open("moods.js"),StandardCharsets.UTF_8))){
+            StringBuilder code=new StringBuilder();
+            String line;
+            while((line=reader.readLine())!=null)code.append(line).append('\n');
+            moodScript=code.toString();
+        }catch(IOException e){finishMood(ticket,"[]");return;}
+        WebSettings settings=v.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setMediaPlaybackRequiresUserGesture(true);
+        settings.setBlockNetworkImage(true);
+        v.setWebViewClient(new WebViewClient(){
+            @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest r){
+                return r.isForMainFrame() && !r.getUrl().toString().startsWith("https://music.youtube.com/");
+            }
+        });
+        v.loadUrl("https://music.youtube.com/?hl=es");
+        handler.postDelayed(()->readMood(v,ticket,name,false,0),900);
+        handler.postDelayed(()->finishMood(ticket,"[]"),23000);
+    }
+
+    void readMood(WebView v,int ticket,String name,boolean playlist,int attempt){
+        if(moodView!=v)return;
+        String url=v.getUrl();
+        if(url==null||!url.startsWith("https://music.youtube.com/")||
+                (playlist&&!url.contains("/playlist?"))){
+            handler.postDelayed(()->readMood(v,ticket,name,playlist,attempt),450);
+            return;
+        }
+        String script="("+moodScript+")("+JSONObject.quote(name)+","+playlist+","+attempt+")";
+        v.evaluateJavascript(script,json->{
+            if(moodView!=v)return;
+            if(json!=null&&json.startsWith("[{")){finishMood(ticket,json);return;}
+            if(!playlist&&json!=null&&json.matches("\"[A-Za-z0-9_-]{10,100}\"")){
+                v.loadUrl("https://music.youtube.com/playlist?hl=es&list="+json.substring(1,json.length()-1));
+                handler.postDelayed(()->readMood(v,ticket,name,true,0),900);
+                return;
+            }
+            handler.postDelayed(()->readMood(v,ticket,name,playlist,attempt+1),650);
+        });
+    }
+
     private WebView catalogView;
     private int catalogTicket;
     private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
@@ -274,6 +353,7 @@ public class MainActivity extends Activity {
     }
     @Override protected void onDestroy() {
         handler.removeCallbacksAndMessages(null);
+        if(moodView!=null){root.removeView(moodView);moodView.destroy();moodView=null;}
         if(catalogView!=null){catalogView.destroy();catalogView=null;}
         inst=null;
         stopService(new Intent(this,MusicService.class));

@@ -1,4 +1,4 @@
-PlayMusic 2.4 · Android 8 o superior
+PlayMusic 2.5 · Android 8 o superior
 Compila desde GitHub Actions → Build APK. El artefacto de depuración contiene app-debug.apk.
 Inicio, Buscar y Biblioteca son páginas propias dentro de la aplicación. No requieren cuenta.
 La búsqueda consulta resultados públicos de YouTube. Si la página cambia o no está disponible, reintenta o pega un enlace al video.
@@ -7,3 +7,4 @@ La reproducción usa el iframe de YouTube y muestra solo la portada en la interf
 Se conserva el filtro de dominios. No se inyectan scripts en el reproductor. Puede haber publicidad. Android y el proveedor pueden limitar la reproducción en segundo plano.
 Toca la portada o el título de la barra inferior para abrir el reproductor y guardar la lista. La cola usa recomendaciones públicas y búsquedas por artista. Si fallan, solo queda la canción elegida. El video sigue siendo la fuente de reproducción.
 2.4 admite redirecciones entre páginas HTTPS de YouTube, detecta varios formatos y vuelve a buscar en la página renderizada cuando faltan datos. Si la conexión falla, muestra un diagnóstico.
+Las pestañas consultan la selección pública de YouTube Music, sin iniciar sesión. Se conserva 5 minutos en memoria. Toca la pestaña activa de nuevo para salir. Si solo hay listas, se intenta abrir la primera. Las selecciones pueden cambiar por región o dejar de estar disponibles.

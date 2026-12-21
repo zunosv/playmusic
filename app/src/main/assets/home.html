@@ -126,6 +126,8 @@ nav .active svg,.toggle svg,#controls button[aria-label="Anterior"] svg,#control
 #extra h2{font-size:19px;margin-top:0}
 #extra .line:after{content:'≡';color:#dbc6cb;font-size:18px}
 @media(min-width:680px){main{width:100%;max-width:680px;margin:auto}.grid{grid-template-columns:repeat(3,1fr)}}
+.chip[aria-pressed=true]{background:#fff;color:#151515}
+.chip[aria-pressed=true]::after{content:' ×';margin-left:4px}
 </style></head><body>
 <header><svg viewBox="0 0 24 24"><path d="M4 10v4m4-8v12m4-15v18m4-14v10m4-7v4"/></svg><b>PlayMusic</b><button id="find" aria-label="Buscar"></button></header>
 <main></main>
@@ -146,18 +148,37 @@ function btn(parent,key,label,fn,cls=''){
  if(key)b.innerHTML=icon(key);else b.textContent=label;return b
 }
 let feed=[],feedState='Cargando música…',feedToken=0,pageIndex=0;
-async function refresh(){
- const id=++feedToken;
- feedState='Cargando música…';if(tab==='Principal')render();
- const items=await catalog('search','éxitos música latina canciones oficiales');
+const categories=['Actívate','Para sentirte bien','Relajación','Entrenamiento','Fiesta','Romance','Concentración','Viajes','Sueño'];
+let mood='',tabX=0;
+const selections=new Map();
+async function refresh(force=false){
+ const id=++feedToken,key=mood;
+ pageIndex=0;feed=[];
+ const cache=selections.get(key);
+ if(!force&&cache&&Date.now()-cache.time<300000){
+  feed=cache.rows;if(tab==='Principal')render();return
+ }
+ feedState=key?'Cargando '+key+' desde YouTube Music…':'Cargando música…';
+ if(tab==='Principal')render();
+ const items=key?await renderedSearch(key,true):await catalog('search','éxitos música latina canciones oficiales');
  if(feedToken!==id)return;
- feed=items;feedState=items.length?'':items.reason;
+ feed=items;
+ if(key&&items.length)selections.set(key,{time:Date.now(),rows:items});
+ feedState=items.length?'':items.reason||'YouTube Music no devolvió canciones para «'+key+'». Prueba otra pestaña o vuelve a intentarlo.';
  if(tab==='Principal')render()
+}
+function choose(t){
+ if(tab==='Principal'&&mood&&feed.includes(t)){
+  ++mixId;loading=false;source=mood+' · YouTube Music';queue=feed.slice();playTrack(t)
+ }else start(t)
+}
+function chooseMood(key){
+ mood=key;main.scrollTop=0;refresh()
 }
 function homeGrid(){
  if(!feed.length){
   el('p',main,'',feedState);
-  if(!feedState.startsWith('Cargando'))btn(main,null,'Reintentar',refresh,'chip');
+  if(!feedState.startsWith('Cargando'))btn(main,null,'Reintentar',()=>refresh(true),'chip');
   return
  }
  const pages=el('div',main,'pages'),dots=el('div',main,'dots');
@@ -165,7 +186,7 @@ function homeGrid(){
  for(let i=0;i<feed.length;i+=9){
   const grid=el('div',pages,'grid');
   for(const t of feed.slice(i,i+9)){
-   const b=btn(grid,null,t.title,()=>start(t),'tile');
+   const b=btn(grid,null,t.title,()=>choose(t),'tile');
    cover(b,t);el('strong',b,'',t.title)
   }
   marks.push(btn(dots,null,'Página '+(1+i/9),()=>pages.scrollTo({left:grid.offsetLeft-pages.firstChild.offsetLeft,behavior:'smooth'})))
@@ -175,9 +196,9 @@ function homeGrid(){
   marks.forEach((m,i)=>m.className=i===pageIndex?'selected':'')
  };
  pages.scrollLeft=pageIndex*(pages.clientWidth+10);pages.onscroll();
- const h=el('div',main,'heading');el('h2',h,'','Mixes de canciones');
- const songs=feed.slice(9).concat(feed.slice(0,9));
- btn(h,null,'Reproducir todo',()=>{useMix(songs);source='Mixes de canciones';controls()});
+ const h=el('div',main,'heading');el('h2',h,'',mood||'Mixes de canciones');
+ const songs=mood?feed:feed.slice(9).concat(feed.slice(0,9));
+ btn(h,null,'Reproducir todo',()=>{if(mood)choose(songs[0]);else{useMix(songs);source='Mixes de canciones';controls()}});
  list(songs)
 }
 const main=$('main'),deck=$('#deck'),valid=id=>typeof id==='string'&&/^[a-zA-Z0-9_-]{11}$/.test(id);
@@ -201,10 +222,10 @@ function list(items,cards=false){
  const root=cards?el('div',main,'scroller'):main;
  items.forEach(t=>{
   if(cards){
-   const b=btn(root,null,'',()=>start(t,items),'card');b.removeAttribute('aria-label');
+   const b=btn(root,null,'',()=>choose(t),'card');b.removeAttribute('aria-label');
    const art=el('span',b,'art');cover(art,t);el('i',art).innerHTML=icon('play');info(b,t)
   }else{
-   const row=el('div',root,'row'),b=btn(row,null,'',()=>start(t,items),'line');b.removeAttribute('aria-label');
+   const row=el('div',root,'row'),b=btn(row,null,'',()=>choose(t),'line');b.removeAttribute('aria-label');
    cover(b,t);info(el('span',b),t);heart(row,t)
   }
  })
@@ -217,8 +238,17 @@ function render(){
  }
  if(tab==='Principal'){
   const chips=el('div',main,'scroller');
-  for(const genre of ['Actívate','Para sentirte bien','Relajación','Entrenamiento','Fiesta','Romance'])
-   btn(chips,null,genre,()=>search('música '+genre),'chip');
+  chips.setAttribute('aria-label','Ambientes de YouTube Music');
+  for(const key of categories){
+   const b=btn(chips,null,key,()=>{
+    tabX=chips.scrollLeft;
+    if(key===mood)tabX=0;
+    chooseMood(key===mood?'':key)
+   },'chip');
+   b.setAttribute('aria-pressed',String(mood===key))
+  }
+  chips.scrollLeft=tabX;
+  if(mood)el('small',main,'',mood+' · YouTube Music');
   homeGrid()
  }else if(tab==='Biblioteca'){
   if(saved.length){
@@ -342,12 +372,12 @@ function catalogDone(id,json){
   resolve(rows.filter(t=>valid(t.id)&&typeof t.title==='string'&&typeof t.artist==='string'))
  }catch(e){resolve([])}
 }
-function renderedSearch(key){
+function renderedSearch(key,isMood=false){
  return new Promise(resolve=>{
   const id=++lookupId;
-  const timer=setTimeout(()=>catalogDone(id,'[]'),11500);
+  const timer=setTimeout(()=>catalogDone(id,'[]'),isMood?24500:11500);
   waiting.set(id,items=>{clearTimeout(timer);resolve(items)});
-  location.href='playmusic://catalog?id='+id+'&q='+encodeURIComponent(key)
+  location.href='playmusic://'+(isMood?'mood':'catalog')+'?id='+id+'&q='+encodeURIComponent(key)
  })
 }
 function explain(code){
@@ -472,7 +502,7 @@ function closePlayer(){
  if(player){player.destroy();player=null}
  $('#screen').innerHTML='<div id="video"></div>';deck.hidden=true;render()
 }
-function back(){if(deck.className==="open sheet"){sheet(false);return true}if(deck.className==="open"){expand(false);return true}if(tab!=='Principal'){go('Principal');return true}if(current){closePlayer();return true}return false}
+function back(){if(deck.className==="open sheet"){sheet(false);return true}if(deck.className==="open"){expand(false);return true}if(tab!=='Principal'){go('Principal');return true}if(mood){tabX=0;chooseMood("");return true}if(current){closePlayer();return true}return false}
 let touchY=null;
 deck.addEventListener('touchstart',e=>{
  touchY=e.target.closest('input,button')||$('#extra').scrollTop>0&&deck.className==='open sheet'?null:e.touches[0].clientY
