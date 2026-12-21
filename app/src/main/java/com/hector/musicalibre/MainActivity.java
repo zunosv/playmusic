@@ -128,13 +128,25 @@ public class MainActivity extends Activity {
     private String moodScript;
     private android.widget.FrameLayout root;
 
+    private boolean reusable;
+    private void releaseMood(){
+        WebView old=moodView;
+        moodView=null;
+        reusable=false;
+        if(old!=null){
+            root.removeView(old);
+            old.stopLoading();
+            old.destroy();
+        }
+    }
     void finishMood(int ticket,String json){
         if(moodView==null||ticket!=moodTicket)return;
-        WebView view=moodView;
-        moodView=null;
-        root.removeView(view);
-        view.stopLoading();
-        view.destroy();
+        moodTicket=0;
+        WebView old=moodView;
+        if(!reusable||!json.startsWith("[{"))releaseMood();
+        else handler.postDelayed(()->{
+            if(moodView==old&&moodTicket==0)releaseMood();
+        },12000);
         web.evaluateJavascript("catalogDone("+ticket+","+JSONObject.quote(json)+")",null);
     }
 
@@ -143,7 +155,14 @@ public class MainActivity extends Activity {
         int ticket;
         try{ticket=Integer.parseInt(request.getQueryParameter("id"));}catch(Exception e){return;}
         if(name==null||name.length()>40||ticket<=0)return;
-        if(moodView!=null)finishMood(moodTicket,"[]");
+        if(moodView!=null&&moodTicket!=0)finishMood(moodTicket,"[]");
+        if(moodView!=null&&reusable){
+            moodTicket=ticket;
+            readMood(moodView,ticket,name,false,0);
+            handler.postDelayed(()->finishMood(ticket,"[]"),23000);
+            return;
+        }
+        reusable=true;
         moodTicket=ticket;
         WebView v=new WebView(this);
         moodView=v;
@@ -170,12 +189,12 @@ public class MainActivity extends Activity {
             }
         });
         v.loadUrl("https://music.youtube.com/?hl=es");
-        handler.postDelayed(()->readMood(v,ticket,name,false,0),900);
+        handler.postDelayed(()->readMood(v,ticket,name,false,0),350);
         handler.postDelayed(()->finishMood(ticket,"[]"),23000);
     }
 
     void readMood(WebView v,int ticket,String name,boolean playlist,int attempt){
-        if(moodView!=v)return;
+        if(moodView!=v||ticket!=moodTicket)return;
         String url=v.getUrl();
         if(url==null||!url.startsWith("https://music.youtube.com/")||
                 (playlist&&!url.contains("/playlist?"))){
@@ -184,14 +203,21 @@ public class MainActivity extends Activity {
         }
         String script="("+moodScript+")("+JSONObject.quote(name)+","+playlist+","+attempt+")";
         v.evaluateJavascript(script,json->{
-            if(moodView!=v)return;
+            if(moodView!=v||ticket!=moodTicket)return;
             if(json!=null&&json.startsWith("[{")){finishMood(ticket,json);return;}
+            if("\"missing\"".equals(json)){finishMood(ticket,"[]");return;}
+            if(!playlist&&"\"reload\"".equals(json)){
+                v.loadUrl("https://music.youtube.com/?hl=es");
+                handler.postDelayed(()->readMood(v,ticket,name,false,0),850);
+                return;
+            }
             if(!playlist&&json!=null&&json.matches("\"[A-Za-z0-9_-]{10,100}\"")){
+                reusable=false;
                 v.loadUrl("https://music.youtube.com/playlist?hl=es&list="+json.substring(1,json.length()-1));
                 handler.postDelayed(()->readMood(v,ticket,name,true,0),900);
                 return;
             }
-            handler.postDelayed(()->readMood(v,ticket,name,playlist,attempt+1),650);
+            handler.postDelayed(()->readMood(v,ticket,name,playlist,attempt+1),attempt<6?320:650);
         });
     }
 
@@ -350,6 +376,14 @@ public class MainActivity extends Activity {
     }
     @Override public void onBackPressed() {
         web.evaluateJavascript("back()",v->{if (!"true".equals(v)) moveTaskToBack(true);});
+    }
+    @Override protected void onPause(){
+        if(ready)web.evaluateJavascript("setForeground(false)",null);
+        super.onPause();
+    }
+    @Override protected void onResume(){
+        super.onResume();
+        if(ready)web.evaluateJavascript("setForeground(true)",null);
     }
     @Override protected void onDestroy() {
         handler.removeCallbacksAndMessages(null);

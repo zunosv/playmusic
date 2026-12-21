@@ -21,14 +21,18 @@
   const chips=document.querySelectorAll('ytmusic-chip-cloud-chip-renderer,ytmusic-chip-renderer,yt-chip-cloud-chip-renderer,ytmusic-chip-cloud-renderer button,ytmusic-chip-cloud-renderer a,ytmusic-chip-cloud-renderer yt-formatted-string,ytmusic-chip-cloud-renderer button-view-model,yt-chip-cloud-renderer button,[role="tab"],button[aria-pressed]');
   const chip=Array.from(chips).find(c=>visible(c)&&[c.textContent,c.getAttribute('aria-label')].some(t=>labels[name].includes(norm(t))));
   const state=window.__playMusicMood;
-  if(!state){
-   if(!chip)return null;
+  if(!state||state.name!==name){
+   if(!chip){
+    if(state&&attempt>=4)return 'reload';
+    if(!state&&attempt>=9&&chips.length>=4)return 'missing';
+    return null
+   }
    const active=chip.hasAttribute('selected')||chip.getAttribute('aria-pressed')==='true'||chip.getAttribute('aria-selected')==='true';
-   window.__playMusicMood={before:signature(),active,at:Date.now()};
+   window.__playMusicMood={name,before:signature(),active,at:Date.now()};
    if(!active)(chip.querySelector('button,a,[role="button"]')||chip).click();
    return null
   }
-  if(!state.active&&(Date.now()-state.at<950||signature()===state.before))return null;
+  if(!state.active&&(Date.now()-state.at<350||signature()===state.before))return null;
  }
  const rows=[],seen=new Set();
  let list='';

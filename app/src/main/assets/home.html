@@ -150,20 +150,81 @@ function btn(parent,key,label,fn,cls=''){
 let feed=[],feedState='Cargando música…',feedToken=0,pageIndex=0;
 const categories=['Actívate','Para sentirte bien','Relajación','Entrenamiento','Fiesta','Romance','Concentración','Viajes','Sueño'];
 let mood='',tabX=0;
-const selections=new Map();
+const main=$('main'),deck=$('#deck'),valid=id=>typeof id==='string'&&/^[a-zA-Z0-9_-]{11}$/.test(id);
+// Keep only results fetched from YouTube. Never fill missing tabs with other songs.
+const selections=new Map(),attempted=new Set();
+const FRESH=30*60*1000,MAX_AGE=24*60*60*1000;
+let running=null,warmTimer,foreground=true;
+const storageKey=k=>'ytm-v1:'+k;
+for(const k of ['',...categories]){
+ try{
+  const cached=JSON.parse(localStorage.getItem(storageKey(k)));
+  if(cached&&Date.now()-cached.time<MAX_AGE&&cached.time<=Date.now()&&
+     Array.isArray(cached.rows)&&cached.rows.length&&cached.rows.every(t=>valid(t.id)&&typeof t.title==='string'&&typeof t.artist==='string'))
+    selections.set(k,cached)
+ }catch(e){}
+}
+function remember(k,rows){
+ if(!rows.length)return;
+ const entry={time:Date.now(),rows};
+ selections.set(k,entry);
+ try{localStorage.setItem(storageKey(k),JSON.stringify(entry))}catch(e){}
+}
+function warmCovers(rows){
+ if(typeof Image==='undefined'||navigator.connection?.saveData)return;
+ for(const t of rows.slice(0,9)){
+  const img=new Image();img.fetchPriority='low';
+  img.src='https://i.ytimg.com/vi/'+t.id+'/hqdefault.jpg'
+ }
+}
+function scheduleWarm(delay=350){
+ clearTimeout(warmTimer);
+ if(!foreground||document.hidden||running)return;
+ warmTimer=setTimeout(()=>{
+  if(!foreground||document.hidden||running||tab!=='Principal')return;
+  const k=categories.find(k=>!attempted.has(k)&&Date.now()-(selections.get(k)?.time||0)>=FRESH);
+  if(k)loadTab(k,true);
+ },delay)
+}
+function setForeground(value){
+ foreground=value;
+ if(value)scheduleWarm();else clearTimeout(warmTimer)
+}
+function loadTab(k,background=false){
+ if(running?.key===k)return running.promise;
+ const old=running;
+ if(old){
+  attempted.delete(old.key);
+  catalogDone(old.id,'[]')
+ }
+ attempted.add(k);
+ const task={key:k};
+ running=task;
+ task.promise=renderedSearch(k,true).then(rows=>{
+  if(running===task){
+   remember(k,rows);
+   if(background&&rows.length)warmCovers(rows);
+   running=null;scheduleWarm()
+  }
+  return rows
+ });
+ task.id=lookupId;
+ return task.promise
+}
 async function refresh(force=false){
  const id=++feedToken,key=mood;
- pageIndex=0;feed=[];
+ pageIndex=0;
  const cache=selections.get(key);
- if(!force&&cache&&Date.now()-cache.time<300000){
-  feed=cache.rows;if(tab==='Principal')render();return
- }
+ feed=cache&&Date.now()-cache.time<MAX_AGE?cache.rows:[];
  feedState=key?'Cargando '+key+' desde YouTube Music…':'Cargando música…';
  if(tab==='Principal')render();
- const items=key?await renderedSearch(key,true):await catalog('search','éxitos música latina canciones oficiales');
+ if(!force&&feed.length&&Date.now()-cache.time<FRESH){scheduleWarm();return}
+ const items=key?await loadTab(key):await catalog('search','éxitos música latina canciones oficiales');
+ if(!key&&items.length)remember('',items);
  if(feedToken!==id)return;
+ if(!items.length&&feed.length)return;
+ if(items.length&&feed.length&&main.scrollTop>60)return;
  feed=items;
- if(key&&items.length)selections.set(key,{time:Date.now(),rows:items});
  feedState=items.length?'':items.reason||'YouTube Music no devolvió canciones para «'+key+'». Prueba otra pestaña o vuelve a intentarlo.';
  if(tab==='Principal')render()
 }
@@ -201,7 +262,7 @@ function homeGrid(){
  btn(h,null,'Reproducir todo',()=>{if(mood)choose(songs[0]);else{useMix(songs);source='Mixes de canciones';controls()}});
  list(songs)
 }
-const main=$('main'),deck=$('#deck'),valid=id=>typeof id==='string'&&/^[a-zA-Z0-9_-]{11}$/.test(id);
+
 let favorites=JSON.parse(localStorage.favorites||'[]'),recent=JSON.parse(localStorage.recent||'[]');
 let tab='Principal',serial=0,current,queue=[],player,ready=false,playing=false,query='',results=[],notice='';
 function unique(list){return [...new Map(list.map(t=>[t.id,t])).values()]}
@@ -230,7 +291,7 @@ function list(items,cards=false){
   }
  })
 }
-function go(name){tab=name;render();main.scrollTop=0;if(tab==='Buscar')$('input').focus()}
+function go(name){tab=name;if(name==='Principal')scheduleWarm();render();main.scrollTop=0;if(tab==='Buscar')$('input').focus()}
 function render(){
  main.textContent='';$('nav').textContent='';
  for(const k of ['Principal','Buscar','Biblioteca']){
@@ -514,5 +575,5 @@ deck.addEventListener('touchend',e=>{
  else if(dy>75&&deck.className==='open'&&deck.scrollTop===0)expand(false);
  else if(dy< -75&&deck.className==='open'&&deck.scrollHeight<=deck.clientHeight+5)sheet(true)
 },{passive:true});
-$('#find').innerHTML=icon('Buscar');$('#find').onclick=()=>go('Buscar');refresh()
+$('#find').innerHTML=icon('Buscar');$('#find').onclick=()=>go('Buscar');refresh();scheduleWarm(180)
 </script></body></html>
