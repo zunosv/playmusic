@@ -119,7 +119,7 @@ function openLink(raw){
    kind==='watch'?u.searchParams.get('v'):['embed','shorts','live'].includes(kind)?key:null:null;
   if(!valid(id))return false;
   const song={id,title:'Enlace de YouTube',artist:'YouTube'};
-  start(song,[song]);return true
+  start(song);return true
  }catch(e){return false}
 }
 function extract(data){
@@ -134,7 +134,7 @@ function extract(data){
    }
    return
   }
-  const r=v.videoRenderer||v.compactVideoRenderer||v.videoWithContextRenderer||v.playlistVideoRenderer||v.gridVideoRenderer;
+  const r=v.playlistPanelVideoRenderer||v.videoRenderer||v.compactVideoRenderer||v.videoWithContextRenderer||v.playlistVideoRenderer||v.gridVideoRenderer;
   if(r){
    const title=r.title?.runs?.map(x=>x.text).join('')||r.title?.simpleText||r.title?.content;
    const id=r.videoId||r.navigationEndpoint?.watchEndpoint?.videoId;
@@ -198,7 +198,10 @@ async function catalog(path,key){
  try{
   const res=await fetch('/'+path+'?q='+encodeURIComponent(key.slice(0,160)),{headers:{'X-PlayMusic':'1'}});
   const data=await res.json();
-  const items=extract(data);
+  const watch=data.contents?.twoColumnWatchNextResults||data.contents?.singleColumnWatchNextResults;
+  const panel=path==='radio'?watch?.playlist?.playlist?.contents:null;
+  const songs=panel?extract({contents:panel}):[];
+  const items=songs.some(t=>t.id!==key)?songs:extract(data);
   if(items.length)return items;
   code=data.error||'formato'
  }catch(e){}
@@ -209,26 +212,31 @@ async function catalog(path,key){
  const empty=[];empty.reason=explain(code);return empty
 }
 async function makeMix(song,token){
- let hits=(await catalog('radio',song.id)).filter(t=>t.id!==song.id);
+ const related=await catalog('radio',song.id);
  if(token!==mixId)return;
- if(hits.length<5){
-  const key=song.artist==='YouTube'?song.title:song.artist;
-  if(key!=='Enlace de YouTube')hits=unique([...hits,...await catalog('search',key+' canciones')]).filter(t=>t.id!==song.id)
+ const hits=related.filter(t=>t.id!==song.id);
+ function update(rows){
+  queue=unique([song,...rows.filter(t=>t.id!==song.id)]).slice(0,25);
+  source=queue.length>1?'Basada en '+song.title:'Sin recomendaciones en línea';
+  loading=false;
+  render()
  }
+ if(hits.length)update(hits);
+ if(hits.length>=5)return;
+ const artist=song.artist==='YouTube'||song.artist==='YouTube Music'?'':song.artist;
+ const key=[artist,song.title==='Enlace de YouTube'?'':song.title].filter(Boolean).join(' ');
+ if(!key||related.reason?.includes('limitó')){update(hits);return}
+ const more=await catalog('search',key+' canciones similares');
  if(token!==mixId)return;
- loading=false;
- if(hits.length){
-  queue=unique([...queue.slice(0,queue.indexOf(current)+1),...hits]).slice(0,25);
-  source='Basada en '+song.title
- }else source='Sin recomendaciones en línea';
- controls();drawQueue()
+ const ids=new Set([song.id,...hits.map(t=>t.id)]);
+ update([...hits,...more.filter(t=>!ids.has(t.id))])
 }
 function report(active){
  playing=active;
 
  controls()
 }
-function start(t,items){
+function start(t){
  const token=++mixId;source="";
  queue=[t];
  loading=true;playTrack(t);makeMix(t,token)

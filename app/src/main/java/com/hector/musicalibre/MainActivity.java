@@ -242,7 +242,8 @@ public class MainActivity extends androidx.activity.ComponentActivity {
     WebResourceResponse search(String q, boolean radio) throws IOException {
         if (q==null || q.length()>160 || (radio&&!q.matches("[a-zA-Z0-9_-]{11}"))) return error("consulta");
         String endpoint = radio ? "watch?hl=es&v=" : "results?hl=es&search_query=";
-        URL url=new URL("https://www.youtube.com/"+endpoint+Uri.encode(q));
+        String mix = radio ? "&list=RD"+q+"&start_radio=1" : "";
+        URL url=new URL("https://www.youtube.com/"+endpoint+Uri.encode(q)+mix);
         for(int attempt=0;attempt<4;attempt++) {
             HttpURLConnection c=(HttpURLConnection)url.openConnection();
             c.setConnectTimeout(5000);

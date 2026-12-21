@@ -265,7 +265,7 @@ class NativePlayer(private val host:MainActivity){
                                     Row(horizontalArrangement=Arrangement.spacedBy(5.dp)){
                                         line.forEach{t->
                                             Box(Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape(9.dp)).background(Color(0xFF36202E))
-                                                .clickable{if(mood.isEmpty())play(t)else playlist(songs,songs.indexOf(t),mood)}){
+                                                .clickable{play(t)}){
                                                 AsyncImage(t.art,null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
                                                 Text(t.title,Modifier.align(Alignment.BottomStart).fillMaxWidth().background(
                                                     Brush.verticalGradient(listOf(Color.Transparent,Color.Black))).padding(7.dp,10.dp),
@@ -284,7 +284,7 @@ class NativePlayer(private val host:MainActivity){
                     Text(title,Modifier.weight(1f).padding(start=16.dp),fontSize=20.sp,fontWeight=FontWeight.Bold)
                     TextButton({playlist(songs,0,title)}){Text("Reproducir todo")}
                 }}
-                itemsIndexed(songs){i,t->row(t){if(mood.isEmpty())play(t)else playlist(songs,i,title)}}
+                items(songs){t->row(t){play(t)}}
             }
         }
     }
