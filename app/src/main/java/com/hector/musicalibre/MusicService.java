@@ -50,6 +50,7 @@ public class MusicService extends Service {
         else if (A_PREV.equals(a)) ctl("prev");
         else if (A_NEXT.equals(a)) ctl("next");
         else if (A_STOP.equals(a)) quit();
+        if (MainActivity.inst != null) MainActivity.inst.syncService();
         return START_NOT_STICKY;
     }
 
@@ -117,3 +118,4 @@ public class MusicService extends Service {
         super.onDestroy();
     }
 }
+
