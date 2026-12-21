@@ -31,6 +31,7 @@ public class MainActivity extends Activity {
         web.setBackgroundColor(0xff09090b);
         setContentView(web);
         WebSettings s = web.getSettings();
+        agent=s.getUserAgentString();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setAllowFileAccess(false);
@@ -39,6 +40,11 @@ public class MainActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 if (!r.isForMainFrame()) return !"https".equals(r.getUrl().getScheme());
+                if ("playmusic".equals(r.getUrl().getScheme()) && "catalog".equals(r.getUrl().getHost())
+                        && HOME.equals(v.getUrl())) {
+                    v.post(()->{if(!isDestroyed())renderSearch(r.getUrl());});
+                    return true;
+                }
                 if (r.hasGesture() && "https".equals(r.getUrl().getScheme())) {
                     try { startActivity(new Intent(Intent.ACTION_VIEW,r.getUrl())); }
                     catch (android.content.ActivityNotFoundException ignored) {}
@@ -54,8 +60,10 @@ public class MainActivity extends Activity {
                         if (("/search".equals(u.getPath()) || "/radio".equals(u.getPath())) && !r.isForMainFrame()
                                 && r.getRequestHeaders().keySet().stream().anyMatch("X-PlayMusic"::equalsIgnoreCase))
                             return search(u.getQueryParameter("q"), "/radio".equals(u.getPath()));
-                    } catch (IOException ignored) {}
-                    return response("{}");
+                    } catch (UnknownHostException e) {return error("DNS");}
+                    catch (SocketTimeoutException e) {return error("tiempo");}
+                    catch (IOException e) {return error("conexion");}
+                    return error("solicitud");
                 }
                 if (filter.isBlocked(u.getHost(),u.toString())) return response("");
                 return null;
@@ -107,38 +115,144 @@ public class MainActivity extends Activity {
             new ByteArrayInputStream(data.getBytes(StandardCharsets.UTF_8)));
     }
 
-    // Only public catalog data is read. Never execute its HTML or scripts.
+    private volatile String agent;
+    private WebView catalogView;
+    private int catalogTicket;
+    private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
+
+    private static boolean youtube(Uri url) {
+        return "https".equals(url.getScheme()) && url.getPort()==-1 &&
+            ("www.youtube.com".equals(url.getHost()) || "m.youtube.com".equals(url.getHost())
+            || "youtube.com".equals(url.getHost()));
+    }
+
+    private WebResourceResponse error(String code) {
+        return response("{\"error\":"+JSONObject.quote(code)+"}");
+    }
+
     WebResourceResponse search(String q, boolean radio) throws IOException {
-        if (q == null || q.length() > 160) return response("{}");
-        if (radio && !q.matches("[a-zA-Z0-9_-]{11}")) return response("{}");
+        if (q==null || q.length()>160 || (radio&&!q.matches("[a-zA-Z0-9_-]{11}"))) return error("consulta");
         String endpoint = radio ? "watch?hl=es&v=" : "results?hl=es&search_query=";
-        HttpURLConnection c = (HttpURLConnection)new URL(
-            "https://www.youtube.com/"+endpoint+Uri.encode(q)).openConnection();
-        c.setConnectTimeout(5000);
-        c.setReadTimeout(8000);
-        c.setInstanceFollowRedirects(false);
-        try {
-            if (c.getResponseCode()!=200) return response("{}");
-            try (Reader in = new InputStreamReader(c.getInputStream(),StandardCharsets.UTF_8)) {
-                StringBuilder page = new StringBuilder();
-                char[] buf = new char[8192];
-                int n, start = -1, end;
-                while (page.length()<4000000 && (n=in.read(buf))!=-1) {
-                    int from = Math.max(0,page.length()-40);
-                    page.append(buf,0,n);
-                    if (start<0) {
-                        int pos=page.indexOf("var ytInitialData =",from);
-                        if (pos>=0) start=page.indexOf("{",pos);
+        URL url=new URL("https://www.youtube.com/"+endpoint+Uri.encode(q));
+        for(int attempt=0;attempt<4;attempt++) {
+            HttpURLConnection c=(HttpURLConnection)url.openConnection();
+            c.setConnectTimeout(5000);
+            c.setReadTimeout(7500);
+            c.setInstanceFollowRedirects(false);
+            c.setRequestProperty("User-Agent",agent);
+            c.setRequestProperty("Accept-Language","es,en;q=0.7");
+            try {
+                int code=c.getResponseCode();
+                if(code>=300 && code<400 && c.getHeaderField("Location")!=null){
+                    url=new URL(url,c.getHeaderField("Location"));
+                    if(!youtube(Uri.parse(url.toString())))return error("redireccion");
+                    continue;
+                }
+                if(code!=200)return error("HTTP "+code);
+                try(Reader input=new InputStreamReader(c.getInputStream(),StandardCharsets.UTF_8)){
+                    char[] block=new char[16384];
+                    StringBuilder html=new StringBuilder();
+                    int n;
+                    while(html.length()<5000000 && (n=input.read(block))!=-1){
+                        int offset=Math.max(0,html.length()-10);
+                        html.append(block,0,n);
+                        if(html.indexOf("</script>",offset)>=0 && html.indexOf("ytInitialData")>=0){
+                            String data=initialData(html);
+                            if(data!=null)return response(data);
+                        }
                     }
-                    if (start>=0 && (end=page.indexOf("</script>",Math.max(from,start)))>=0) {
-                        int last=page.lastIndexOf("}",end);
-                        if (last>start) return response(page.substring(start,last+1));
-                        break;
-                    }
+                    String data=initialData(html);
+                    return data==null?error("formato"):response(data);
+                }
+            } finally { c.disconnect(); }
+        }
+        return error("redireccion");
+    }
+
+    static final java.util.regex.Pattern INITIAL=java.util.regex.Pattern.compile(
+        "(?:window\\s*\\[\\s*['\"]ytInitialData['\"]\\s*\\]|\\bytInitialData)\\s*=\\s*\\{");
+    static String initialData(CharSequence html){
+        java.util.regex.Matcher m=INITIAL.matcher(html);
+        while(m.find()){
+            int begin=m.end()-1,depth=0;
+            boolean quote=false,escape=false;
+            for(int i=begin;i<html.length();i++){
+                char ch=html.charAt(i);
+                if(escape){escape=false;continue;}
+                if(quote&&ch=='\\'){escape=true;continue;}
+                if(ch=='"'){quote=!quote;continue;}
+                if(quote)continue;
+                if(ch=='{')depth++;
+                if(ch=='}'&&--depth==0){
+                    String data=html.subSequence(begin,i+1).toString();
+                    if(data.contains("\"contents\""))return data;
+                    break;
                 }
             }
-        } finally { c.disconnect(); }
-        return response("{}");
+        }
+        return null;
+    }
+
+    // When initial HTML has no catalog, read visible search links after the page renders.
+    // No JavaScript interface, credentials or local files are exposed to this page.
+    private static final String READ_LINKS="""
+        (()=>{
+          const rows=[],seen=new Set();
+          for(const a of document.querySelectorAll('a[href*="watch?"]')){
+            const id=new URL(a.href,location.href).searchParams.get('v');
+            if(!/^[a-zA-Z0-9_-]{11}$/.test(id||'')||seen.has(id))continue;
+            const card=a.closest('ytm-video-with-context-renderer,ytm-compact-video-renderer,ytd-video-renderer,yt-lockup-view-model,ytm-media-item');
+            const title=(card?.querySelector('h3,h4,#video-title')?.textContent||a.title||a.textContent||a.getAttribute('aria-label')||'').trim();
+            if(!title||/^[0-9:]+$/.test(title))continue;
+            const artist=card?.querySelector('ytd-channel-name,.yt-core-attributed-string--link-inherit-color,a[href^="/@"]')?.textContent||'YouTube';
+            rows.push({id,title:title.slice(0,180),artist:artist.trim().slice(0,90)});
+            seen.add(id);if(rows.length>=27)break;
+          }
+          return rows
+        })()
+        """;
+
+    void renderSearch(Uri request){
+        String query=request.getQueryParameter("q");
+        int ticket;
+        try{ticket=Integer.parseInt(request.getQueryParameter("id"));}catch(Exception e){return;}
+        if(query==null||query.length()>160||ticket<=0)return;
+        if(catalogView!=null)finishCatalog(catalogTicket,"[]");
+        catalogTicket=ticket;
+        WebView v=new WebView(this);
+        catalogView=v;
+        v.getSettings().setJavaScriptEnabled(true);
+        v.getSettings().setAllowFileAccess(false);
+        v.getSettings().setAllowContentAccess(false);
+        v.getSettings().setBlockNetworkImage(true);
+        v.getSettings().setMediaPlaybackRequiresUserGesture(true);
+        v.setWebViewClient(new WebViewClient(){
+            @Override public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest r){
+                return !youtube(r.getUrl());
+            }
+            @Override public void onPageFinished(WebView w,String url){
+                if(w==catalogView && youtube(Uri.parse(url)))readLinks(w,ticket,0);
+            }
+        });
+        v.loadUrl("https://m.youtube.com/results?hl=es&search_query="+Uri.encode(query));
+        handler.postDelayed(()->finishCatalog(ticket,"[]"),10500);
+    }
+    void readLinks(WebView v,int ticket,int count){
+        if(v!=catalogView)return;
+        v.evaluateJavascript(READ_LINKS,json->{
+            if(v!=catalogView)return;
+            if(json!=null&&json.startsWith("[{"))finishCatalog(ticket,json);
+            else if(count<5)handler.postDelayed(()->readLinks(v,ticket,count+1),650);
+            else finishCatalog(ticket,"[]");
+        });
+    }
+    void finishCatalog(int ticket,String rows){
+        if(ticket!=catalogTicket||catalogView==null)return;
+        WebView old=catalogView;
+        catalogView=null;
+        old.stopLoading();
+        old.destroy();
+        web.evaluateJavascript("catalogDone("+ticket+","+JSONObject.quote(rows)+")",null);
     }
 
     @Override protected void onNewIntent(Intent i) {
@@ -159,6 +273,8 @@ public class MainActivity extends Activity {
         web.evaluateJavascript("back()",v->{if (!"true".equals(v)) moveTaskToBack(true);});
     }
     @Override protected void onDestroy() {
+        handler.removeCallbacksAndMessages(null);
+        if(catalogView!=null){catalogView.destroy();catalogView=null;}
         inst=null;
         stopService(new Intent(this,MusicService.class));
         web.destroy();

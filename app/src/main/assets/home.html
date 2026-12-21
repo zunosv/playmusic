@@ -151,7 +151,7 @@ async function refresh(){
  feedState='Cargando música…';if(tab==='Principal')render();
  const items=await catalog('search','éxitos música latina canciones oficiales');
  if(feedToken!==id)return;
- feed=items;feedState=items.length?'':'No se pudo cargar música en línea.';
+ feed=items;feedState=items.length?'':items.reason;
  if(tab==='Principal')render()
 }
 function homeGrid(){
@@ -263,28 +263,29 @@ function extract(data){
    }
    return
   }
-  const r=v.videoRenderer||v.compactVideoRenderer||v.videoWithContextRenderer;
+  const r=v.videoRenderer||v.compactVideoRenderer||v.videoWithContextRenderer||v.playlistVideoRenderer||v.gridVideoRenderer;
   if(r){
-   const title=r.title?.runs?.[0]?.text||r.title?.simpleText;
-   if(valid(r.videoId)&&title&&!seen.has(r.videoId)){
-    seen.add(r.videoId);out.push({id:r.videoId,title,duration:r.lengthText?.simpleText||'',artist:(r.ownerText||r.shortBylineText||r.longBylineText)?.runs?.[0]?.text||'YouTube'})
+   const title=r.title?.runs?.map(x=>x.text).join('')||r.title?.simpleText||r.title?.content;
+   const id=r.videoId||r.navigationEndpoint?.watchEndpoint?.videoId;
+
+   if(valid(id)&&title&&!seen.has(id)){
+    seen.add(id);out.push({id,title,duration:r.lengthText?.simpleText||'',artist:(r.ownerText||r.shortBylineText||r.longBylineText)?.runs?.[0]?.text||'YouTube'})
    }
    return
   }
   for(const k in v)if(k!=='adSlotRenderer')walk(v[k])
  }
- walk(data.contents);return out
+ walk(data.contents||data.response?.contents);return out
 }
 async function search(q){
  if(!q)return;
  const ticket=++serial;
  if(openLink(q)){notice='';return;}
  query=q;tab='Buscar';notice='Buscando…';results=[];render();main.scrollTop=0;
- let hits=[];
- try{hits=extract(await (await fetch('/search?q='+encodeURIComponent(q),{headers:{'X-PlayMusic':'1'}})).json())}catch(e){}
+ const hits=await catalog('search',q);
  if(ticket!==serial)return;
  results=hits;
- notice=hits.length?'':'Sin resultados en línea. Prueba otra búsqueda o pega un enlace de YouTube.';
+ notice=hits.length?'':hits.reason;
  if(tab==='Buscar')render()
 }
 let repeat=false,shuffle=false,seeking=false;
@@ -330,11 +331,52 @@ function drawQueue(){
   cover(b,t);info(el('span',b),{title:t.title,artist:t.artist+(t.duration?' · '+t.duration:'')})
  }
 }
+let lookupId=0;
+const waiting=new Map();
+function catalogDone(id,json){
+ const resolve=waiting.get(id);
+ if(!resolve)return;
+ waiting.delete(id);
+ try{
+  const rows=JSON.parse(json);
+  resolve(rows.filter(t=>valid(t.id)&&typeof t.title==='string'&&typeof t.artist==='string'))
+ }catch(e){resolve([])}
+}
+function renderedSearch(key){
+ return new Promise(resolve=>{
+  const id=++lookupId;
+  const timer=setTimeout(()=>catalogDone(id,'[]'),11500);
+  waiting.set(id,items=>{clearTimeout(timer);resolve(items)});
+  location.href='playmusic://catalog?id='+id+'&q='+encodeURIComponent(key)
+ })
+}
+function explain(code){
+ const descriptions={
+  DNS:'No se pudo localizar YouTube. Revisa la conexión o el DNS.',
+  tiempo:'YouTube tardó demasiado en responder.',
+  conexion:'No se pudo conectar con YouTube.',
+  redireccion:'YouTube redirigió la consulta fuera del catálogo.',
+  formato:'No se encontraron canciones en la página de YouTube.',
+  solicitud:'Android no pudo procesar la solicitud del catálogo.',
+  'HTTP 429':'YouTube limitó las consultas. Inténtalo más tarde.',
+  'HTTP 403':'YouTube rechazó la solicitud del catálogo.'
+ };
+ return descriptions[code]||'No hay resultados en línea ('+code+').'
+}
 async function catalog(path,key){
+ let code='conexion';
  try{
   const res=await fetch('/'+path+'?q='+encodeURIComponent(key.slice(0,160)),{headers:{'X-PlayMusic':'1'}});
-  return extract(await res.json())
- }catch(e){return []}
+  const data=await res.json();
+  const items=extract(data);
+  if(items.length)return items;
+  code=data.error||'formato'
+ }catch(e){}
+ if(path==='search'&&['formato','solicitud'].includes(code)){
+  const items=await renderedSearch(key);
+  if(items.length)return items
+ }
+ const empty=[];empty.reason=explain(code);return empty
 }
 async function makeMix(song,token){
  let hits=(await catalog('radio',song.id)).filter(t=>t.id!==song.id);
