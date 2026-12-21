@@ -14,7 +14,9 @@ android {
         versionCode 11
         versionName "3.0"
     }
-    buildFeatures { compose true }
+    // Keep the test build separate from the previous debug signing identity.
+    buildTypes { debug { applicationIdSuffix '.native3' } }
+    buildFeatures { compose true; buildConfig true }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17

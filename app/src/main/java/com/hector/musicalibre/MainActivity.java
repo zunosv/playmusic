@@ -14,8 +14,8 @@ import org.json.JSONObject;
 public class MainActivity extends androidx.activity.ComponentActivity {
     NativePlayer ui;
     static MainActivity inst;
-    static final String HOST = "com.hector.musicalibre";
-    static final String HOME = "https://" + HOST + "/";
+    final String HOST = BuildConfig.APPLICATION_ID;
+     final String HOME = "https://" + HOST + "/";
     WebView web;
     NetworkFilter filter;
     boolean ready, starting;
