@@ -51,9 +51,9 @@ public class MainActivity extends Activity {
                     try {
                         if (HOME.equals(u.toString()))
                             return new WebResourceResponse("text/html","UTF-8",getAssets().open("home.html"));
-                        if ("/search".equals(u.getPath()) && !r.isForMainFrame()
+                        if (("/search".equals(u.getPath()) || "/radio".equals(u.getPath())) && !r.isForMainFrame()
                                 && r.getRequestHeaders().keySet().stream().anyMatch("X-PlayMusic"::equalsIgnoreCase))
-                            return search(u.getQueryParameter("q"));
+                            return search(u.getQueryParameter("q"), "/radio".equals(u.getPath()));
                     } catch (IOException ignored) {}
                     return response("{}");
                 }
@@ -107,11 +107,13 @@ public class MainActivity extends Activity {
             new ByteArrayInputStream(data.getBytes(StandardCharsets.UTF_8)));
     }
 
-    // Only the public search page is read. Never execute its HTML or scripts.
-    WebResourceResponse search(String q) throws IOException {
+    // Only public catalog data is read. Never execute its HTML or scripts.
+    WebResourceResponse search(String q, boolean radio) throws IOException {
         if (q == null || q.length() > 160) return response("{}");
+        if (radio && !q.matches("[a-zA-Z0-9_-]{11}")) return response("{}");
+        String endpoint = radio ? "watch?hl=es&v=" : "results?hl=es&search_query=";
         HttpURLConnection c = (HttpURLConnection)new URL(
-            "https://www.youtube.com/results?hl=es&search_query="+Uri.encode(q)).openConnection();
+            "https://www.youtube.com/"+endpoint+Uri.encode(q)).openConnection();
         c.setConnectTimeout(5000);
         c.setReadTimeout(8000);
         c.setInstanceFollowRedirects(false);
