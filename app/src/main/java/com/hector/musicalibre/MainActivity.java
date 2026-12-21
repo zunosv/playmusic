@@ -63,13 +63,17 @@ public class MainActivity extends Activity {
         st.textContent='.ytp-ad-module,.ytp-ad-overlay-container,#masthead-ad,ytd-ad-slot-renderer,ytd-promoted-sparkles-web-renderer,ytd-display-ad-renderer,#player-ads,ytd-banner-promo-renderer,ytm-promoted-sparkles-web-renderer,.ad-container,ytm-companion-slot{display:none!important}';
         document.documentElement.appendChild(st);
         let muted=false;
-        setInterval(()=>{
+        function checkPlayer(){
           const v=document.querySelector('video'),ad=document.querySelector('.ad-showing');
           if(ad&&v){muted=true;v.muted=true;if(isFinite(v.duration)&&v.duration>0)v.currentTime=v.duration}
           else if(muted&&v){v.muted=false;muted=false}
+          if(ad){
           const b=document.querySelector('.ytp-ad-skip-button,.ytp-skip-ad-button,.ytp-ad-skip-button-modern,.ytp-ad-skip-button-container button');
           if(b)b.click();
-        },400)})();
+          }
+          setTimeout(checkPlayer,ad?400:1200);
+        }
+        checkPlayer()})();
         """;
 
     // Lee qué está sonando (título, artista, si reproduce)
@@ -92,22 +96,27 @@ public class MainActivity extends Activity {
     View customView;
     WebChromeClient.CustomViewCallback customCb;
     final Set<String> hosts = new HashSet<>();
-    volatile int blocked = 0;
-    volatile boolean pending = false;
+    final java.util.concurrent.atomic.AtomicInteger blocked = new java.util.concurrent.atomic.AtomicInteger();
+    final java.util.concurrent.atomic.AtomicBoolean pending = new java.util.concurrent.atomic.AtomicBoolean();
     boolean serviceStarted = false;
     final Handler ui = new Handler(Looper.getMainLooper());
 
+    int generation;
     final Runnable poll = new Runnable() {
         @Override public void run() {
+            int page = generation;
             web.evaluateJavascript(STATE_JS, v -> {
+                if (page != generation) return;
+                int delay = 3000;
                 if (v != null && v.startsWith("{")) {
                     try {
                         JSONObject o = new JSONObject(v);
+                        if (o.optBoolean("h")) delay = 1500;
                         onMedia(o.optBoolean("h"), o.optBoolean("p"), o.optString("t"), o.optString("a"));
                     } catch (Exception ignored) {}
                 }
+                ui.postDelayed(this, delay);
             });
-            ui.postDelayed(this, 1500);
         }
     };
 
@@ -209,10 +218,9 @@ public class MainActivity extends Activity {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
                 Uri u = r.getUrl();
                 if (isBlocked(u.getHost(), u.toString())) {
-                    blocked++;
-                    if (!pending) {
-                        pending = true;
-                        ui.postDelayed(() -> { pending = false; shieldTxt.setText(String.valueOf(blocked)); }, 400);
+                    blocked.incrementAndGet();
+                    if (pending.compareAndSet(false, true)) {
+                        ui.postDelayed(() -> { pending.set(false); shieldTxt.setText(String.valueOf(blocked.get())); }, 400);
                     }
                     return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
                 }
@@ -223,6 +231,13 @@ public class MainActivity extends Activity {
                 return !("http".equals(sc) || "https".equals(sc) || "file".equals(sc));
             }
             @Override public void onPageStarted(WebView v, String url, Bitmap f) {
+                generation++;
+                ui.removeCallbacks(poll);
+                if (HOME.equals(url)) {
+                    onMedia(false, false, "Música Libre", "");
+                } else {
+                    ui.postDelayed(poll, 1000);
+                }
                 v.evaluateJavascript(VIS_JS, null);
                 showUrl(url);
             }
@@ -273,10 +288,10 @@ public class MainActivity extends Activity {
 
         Uri d = getIntent().getData();
         web.loadUrl(d != null ? d.toString() : HOME);
-        ui.postDelayed(poll, 1500);
+
     }
 
-    /** Se llama cada 1.5 s con lo que suena en la página. */
+    /** Se llama a intervalos adaptativos con lo que suena en la página. */
     void onMedia(boolean has, boolean playing, String t, String a) {
         if (has && playing && !serviceStarted) {
             serviceStarted = true;
@@ -340,7 +355,8 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
-        ui.removeCallbacks(poll);
+        generation++;
+        ui.removeCallbacksAndMessages(null);
         inst = null;
         stopService(new Intent(this, MusicService.class));
         web.destroy();
