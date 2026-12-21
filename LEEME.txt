@@ -1,10 +1,5 @@
-PlayMusic 2.6 · Android 8 o superior
-Compila desde GitHub Actions → Build APK. El artefacto de depuración contiene app-debug.apk.
-Inicio, Buscar y Biblioteca son páginas propias dentro de la aplicación. No requieren cuenta.
-La búsqueda consulta resultados públicos de YouTube. Si la página cambia o no está disponible, reintenta o pega un enlace al video.
-Los favoritos y el historial se guardan en el dispositivo. No se sincronizan con una cuenta.
-La reproducción usa el iframe de YouTube y muestra solo la portada en la interfaz. No todos los videos admiten inserción.
-Se conserva el filtro de dominios. No se inyectan scripts en el reproductor. Puede haber publicidad. Android y el proveedor pueden limitar la reproducción en segundo plano.
-Toca la portada o el título de la barra inferior para abrir el reproductor y guardar la lista. La cola usa recomendaciones públicas y búsquedas por artista. Si fallan, solo queda la canción elegida. El video sigue siendo la fuente de reproducción.
-2.4 admite redirecciones entre páginas HTTPS de YouTube, detecta varios formatos y vuelve a buscar en la página renderizada cuando faltan datos. Si la conexión falla, muestra un diagnóstico.
-Las pestañas consultan la selección pública de YouTube Music, sin iniciar sesión. Se precargan una a una desde Principal. Se reutilizan los resultados de YouTube durante 30 minutos y se muestran hasta 24 horas mientras se actualizan. La precarga consume datos. Toca la pestaña activa de nuevo para salir. Si solo hay listas, se intenta abrir la primera. Las selecciones pueden cambiar por región o dejar de estar disponibles.
+PlayMusic 3.0 • Android 8+
+Compilación: JDK 17, Gradle 8.7, Android SDK 34. GitHub Actions > Build APK > MusicaLibre-APK.
+Interfaz Android con Kotlin y Compose. Room guarda favoritos, historial y listas e importa los datos de 2.6 si se conservan al actualizar. Coil guarda portadas en memoria y disco. Biblioteca permite abrir un archivo de audio mediante el selector de Android y Media3.
+El catálogo público y la reproducción integrada de YouTube usan WebView y necesitan conexión. No se extraen pistas de audio de YouTube. El filtro de dominios no garantiza eliminar anuncios. La disponibilidad, el segundo plano y las recomendaciones dependen del servicio. Las pestañas usan resultados en caché hasta 24 h. La precarga consume datos.
+Una compilación debug con firma distinta no puede instalarse sobre la anterior. Desinstalar borra los datos.

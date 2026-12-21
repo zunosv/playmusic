@@ -11,7 +11,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import org.json.JSONObject;
 
-public class MainActivity extends Activity {
+public class MainActivity extends androidx.activity.ComponentActivity {
+    NativePlayer ui;
     static MainActivity inst;
     static final String HOST = "com.hector.musicalibre";
     static final String HOME = "https://" + HOST + "/";
@@ -30,8 +31,12 @@ public class MainActivity extends Activity {
         web = new WebView(this);
         web.setBackgroundColor(0xff09090b);
         root=new android.widget.FrameLayout(this);
-        root.addView(web);
+        root.addView(web,new android.widget.FrameLayout.LayoutParams(1,1));
+        web.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        web.setFocusable(false);
         setContentView(root);
+        ui=new NativePlayer(this);
+        ui.mount(root);
         WebSettings s = web.getSettings();
         agent=s.getUserAgentString();
         s.setJavaScriptEnabled(true);
@@ -76,22 +81,25 @@ public class MainActivity extends Activity {
                 return null;
             }
             @Override public void onPageFinished(WebView v,String url) {
-                if (HOME.equals(url)) { ready = true; deliver(); }
+                if (HOME.equals(url)) { ready = true; ui.connected(); deliver(); }
             }
         });
         web.setWebChromeClient(new WebChromeClient() {
             @Override public void onReceivedTitle(WebView view,String value) {
-                if (!HOME.equals(view.getUrl()) || value == null || !value.startsWith("{")) return;
-                try {
-                    JSONObject o = new JSONObject(value);
-                    if (o.optBoolean("closed")) {
-                        starting=false; title=null;
-                        stopService(new Intent(MainActivity.this,MusicService.class));
-                        return;
-                    }
-                    title = o.getString("title");
-                    artist = o.getString("artist");
-                    playing = o.getBoolean("playing");
+                if (HOME.equals(view.getUrl()) && value!=null && value.startsWith("native-"))ui.read();
+            }
+        });
+        pending = getIntent().getDataString();
+        web.loadUrl(HOME);
+    }
+    void publish(String t,String a,boolean active){
+        if(t==null){
+            starting=false;title=null;
+            stopService(new Intent(this,MusicService.class));
+            return;
+        }
+        title=t;artist=a;playing=active;
+        try{
                     if (playing && MusicService.inst == null && !starting) {
                         if (android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != 0
                             && !getPreferences(0).getBoolean("asked",false)) {
@@ -101,12 +109,8 @@ public class MainActivity extends Activity {
                         startForegroundService(new Intent(MainActivity.this,MusicService.class));
                         starting = true;
                     }
-                    syncService();
-                } catch (Exception ignored) {}
-            }
-        });
-        pending = getIntent().getDataString();
-        web.loadUrl(HOME);
+            syncService();
+        } catch(Exception e){android.util.Log.w("PlayMusic","Notificación no disponible",e);}
     }
 
     void syncService() {
@@ -367,15 +371,12 @@ public class MainActivity extends Activity {
     }
     void deliver() {
         if (ready && pending!=null) {
-            web.evaluateJavascript("openLink("+JSONObject.quote(pending)+")",null);
+            ui.link(pending);
             pending=null;
         }
     }
     void control(String c) {
-        web.evaluateJavascript("control("+JSONObject.quote(c)+")",null);
-    }
-    @Override public void onBackPressed() {
-        web.evaluateJavascript("back()",v->{if (!"true".equals(v)) moveTaskToBack(true);});
+        ui.control(c);
     }
     @Override protected void onPause(){
         if(ready)web.evaluateJavascript("setForeground(false)",null);
@@ -391,6 +392,8 @@ public class MainActivity extends Activity {
         if(catalogView!=null){catalogView.destroy();catalogView=null;}
         inst=null;
         stopService(new Intent(this,MusicService.class));
+        ui.dispose();
+        root.removeView(web);
         web.destroy();
         super.onDestroy();
     }
