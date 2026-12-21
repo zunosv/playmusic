@@ -45,7 +45,7 @@ import java.util.regex.Pattern;
 public class MainActivity extends Activity {
     static MainActivity inst;
     static final String HOME = "file:///android_asset/home.html";
-    static final int C1 = 0xFF124346, C2 = 0xFF125553, C3 = 0xFF127170, C4 = 0xFF17A192, C5 = 0xFF20DBC1;
+    static final int C1 = 0xFF121212, C2 = 0xFF242424, C3 = 0xFF303030, C4 = 0xFF1DB954, C5 = 0xFF1ED760;
 
     // Mantiene la página "visible" para que el audio no se pause con la pantalla apagada
     static final String VIS_JS = """
@@ -54,26 +54,6 @@ public class MainActivity extends Activity {
         Object.defineProperty(document,'visibilityState',{get:()=>'visible'});}catch(e){}
         ['visibilitychange','webkitvisibilitychange'].forEach(n=>document.addEventListener(n,e=>e.stopImmediatePropagation(),true));
         })();
-        """;
-
-    // Salta y oculta anuncios de YouTube
-    static final String YT_JS = """
-        (()=>{if(window.__mlAd)return;window.__mlAd=1;
-        const st=document.createElement('style');
-        st.textContent='.ytp-ad-module,.ytp-ad-overlay-container,#masthead-ad,ytd-ad-slot-renderer,ytd-promoted-sparkles-web-renderer,ytd-display-ad-renderer,#player-ads,ytd-banner-promo-renderer,ytm-promoted-sparkles-web-renderer,.ad-container,ytm-companion-slot{display:none!important}';
-        document.documentElement.appendChild(st);
-        let muted=false;
-        function checkPlayer(){
-          const v=document.querySelector('video'),ad=document.querySelector('.ad-showing');
-          if(ad&&v){muted=true;v.muted=true;if(isFinite(v.duration)&&v.duration>0)v.currentTime=v.duration}
-          else if(muted&&v){v.muted=false;muted=false}
-          if(ad){
-          const b=document.querySelector('.ytp-ad-skip-button,.ytp-skip-ad-button,.ytp-ad-skip-button-modern,.ytp-ad-skip-button-container button');
-          if(b)b.click();
-          }
-          setTimeout(checkPlayer,ad?400:1200);
-        }
-        checkPlayer()})();
         """;
 
     // Lee qué está sonando (título, artista, si reproduce)
@@ -87,6 +67,7 @@ public class MainActivity extends Activity {
     static final String SEL_PREV = ".previous-button, .ytp-prev-button, .skipControl__previous, button[aria-label='Previous'], button[aria-label='Previous song'], button[aria-label='Anterior']";
     static final String MEDIA = "const v=document.querySelector('video')||document.querySelector('audio');";
 
+    TextView now; ImageButton play; boolean playingNow;
     WebView web;
     WebChromeClient chrome;
     EditText addr;
@@ -95,7 +76,7 @@ public class MainActivity extends Activity {
     FrameLayout root;
     View customView;
     WebChromeClient.CustomViewCallback customCb;
-    final Set<String> hosts = new HashSet<>();
+    NetworkFilter filter;
     final java.util.concurrent.atomic.AtomicInteger blocked = new java.util.concurrent.atomic.AtomicInteger();
     final java.util.concurrent.atomic.AtomicBoolean pending = new java.util.concurrent.atomic.AtomicBoolean();
     boolean serviceStarted = false;
@@ -106,12 +87,12 @@ public class MainActivity extends Activity {
         @Override public void run() {
             int page = generation;
             web.evaluateJavascript(STATE_JS, v -> {
-                if (page != generation) return;
-                int delay = 3000;
+                if (page != generation || isDestroyed()) return;
+                int delay = 5000;
                 if (v != null && v.startsWith("{")) {
                     try {
                         JSONObject o = new JSONObject(v);
-                        if (o.optBoolean("h")) delay = 1500;
+                        if (o.optBoolean("h")) delay = 2500;
                         onMedia(o.optBoolean("h"), o.optBoolean("p"), o.optString("t"), o.optString("a"));
                     } catch (Exception ignored) {}
                 }
@@ -140,7 +121,7 @@ public class MainActivity extends Activity {
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         inst = this;
-        loadHosts();
+        filter = new NetworkFilter(this);
 
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
@@ -199,6 +180,28 @@ public class MainActivity extends Activity {
         col.addView(bar, new LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT));
         col.addView(progress, new LinearLayout.LayoutParams(-1, dp(3)));
         col.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout mini = new LinearLayout(this);
+        mini.setGravity(Gravity.CENTER_VERTICAL);
+        mini.setPadding(dp(12),dp(6),dp(8),dp(6));
+        mini.setBackgroundColor(C2);
+        now = new TextView(this); now.setText("Nada en reproducción"); now.setTextColor(Color.WHITE);
+        now.setMaxLines(2);
+        mini.addView(now,new LinearLayout.LayoutParams(0,dp(48),1));
+        ImageButton previous = ib(R.drawable.ic_prev), next = ib(R.drawable.ic_next);
+        play = ib(R.drawable.ic_play);
+        previous.setContentDescription("Anterior"); next.setContentDescription("Siguiente"); play.setContentDescription("Reproducir o pausar");
+        previous.setOnClickListener(v -> control("prev")); next.setOnClickListener(v -> control("next"));
+        play.setOnClickListener(v -> control(playingNow ? "pause" : "play"));
+        mini.addView(previous); mini.addView(play); mini.addView(next); col.addView(mini);
+        LinearLayout nav = new LinearLayout(this);
+        nav.setBackgroundColor(C1);
+        String[] labels = {"Inicio","Buscar","Biblioteca"};
+        for(int i=0;i<labels.length;i++){
+          final int tab=i; TextView item=new TextView(this); item.setText(labels[i]); item.setTextColor(Color.WHITE); item.setGravity(Gravity.CENTER);
+          nav.addView(item,new LinearLayout.LayoutParams(0,dp(52),1));
+          item.setOnClickListener(v -> { if(tab==0) web.loadUrl(HOME); else if(tab==1){addr.requestFocus(); ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(addr,InputMethodManager.SHOW_IMPLICIT);} else web.loadUrl("https://music.youtube.com/library"); });
+        }
+        col.addView(nav);
         root = new FrameLayout(this);
         root.addView(col, new FrameLayout.LayoutParams(-1, -1));
         setContentView(root);
@@ -217,7 +220,7 @@ public class MainActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
                 Uri u = r.getUrl();
-                if (isBlocked(u.getHost(), u.toString())) {
+                if (filter.isBlocked(u.getHost(), u.toString())) {
                     blocked.incrementAndGet();
                     if (pending.compareAndSet(false, true)) {
                         ui.postDelayed(() -> { pending.set(false); shieldTxt.setText(String.valueOf(blocked.get())); }, 400);
@@ -243,7 +246,7 @@ public class MainActivity extends Activity {
             }
             @Override public void onPageFinished(WebView v, String url) {
                 v.evaluateJavascript(VIS_JS, null);
-                if (url != null && url.contains("youtube.com")) v.evaluateJavascript(YT_JS, null);
+                if (url != null && isYouTube(url)) v.evaluateJavascript(NetworkFilter.SCRIPT, null);
                 showUrl(url);
             }
         });
@@ -293,9 +296,9 @@ public class MainActivity extends Activity {
 
     /** Se llama a intervalos adaptativos con lo que suena en la página. */
     void onMedia(boolean has, boolean playing, String t, String a) {
+        playingNow=playing; if(now!=null) now.setText(has ? t + (a.isEmpty()?"":"\n"+a) : "Nada en reproducción"); if(play!=null) play.setImageResource(playing ? R.drawable.ic_pause : R.drawable.ic_play);
         if (has && playing && !serviceStarted) {
-            serviceStarted = true;
-            try { startForegroundService(new Intent(this, MusicService.class)); } catch (Exception ignored) {}
+            try { startForegroundService(new Intent(this, MusicService.class)); serviceStarted = true; } catch (Exception ignored) {}
         }
         if (MusicService.inst != null) MusicService.inst.update(t, a, playing);
     }
@@ -315,6 +318,10 @@ public class MainActivity extends Activity {
         });
     }
 
+    boolean isYouTube(String url) {
+        String h = Uri.parse(url).getHost();
+        return h != null && (h.equals("youtube.com") || h.endsWith(".youtube.com"));
+    }
     void showUrl(String url) {
         if (addr.hasFocus()) return;
         addr.setText(url == null || url.startsWith("file:///android_asset") ? "" : url);
@@ -326,26 +333,7 @@ public class MainActivity extends Activity {
         if (t.isEmpty()) return HOME;
         if (t.matches("(?i)^(https?)://.*")) return t;
         if (DOMAIN.matcher(t).matches()) return "https://" + t;
-        return "https://search.brave.com/search?q=" + Uri.encode(t);
-    }
-
-    void loadHosts() {
-        try (BufferedReader br = new BufferedReader(new InputStreamReader(getAssets().open("hosts.txt")))) {
-            String l;
-            while ((l = br.readLine()) != null) { l = l.trim(); if (!l.isEmpty() && !l.startsWith("#")) hosts.add(l); }
-        } catch (Exception ignored) {}
-    }
-
-    boolean isBlocked(String host, String url) {
-        if (host == null) return false;
-        String h = host;
-        while (true) {
-            if (hosts.contains(h)) return true;
-            int i = h.indexOf('.');
-            if (i < 0) break;
-            h = h.substring(i + 1);
-        }
-        return url.contains("/pagead/") || url.contains("/api/stats/ads") || url.contains("googleads.");
+        return "https://music.youtube.com/search?q=" + Uri.encode(t);
     }
 
     @Override public void onBackPressed() {

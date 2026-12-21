@@ -20,7 +20,7 @@ public class MusicService extends Service {
     static final String A_PREV = "prev", A_PP = "pp", A_NEXT = "next", A_STOP = "stop";
 
     MediaSession ms;
-    String title = "Música Libre", artist = "Listo para reproducir";
+    String title = "PlayMusic", artist = "Listo para reproducir";
     boolean playing = false;
 
     @Override public IBinder onBind(Intent i) { return null; }
@@ -45,12 +45,12 @@ public class MusicService extends Service {
     @Override public int onStartCommand(Intent i, int flags, int id) {
         String a = i == null ? null : i.getAction();
         if (a == null) {
-            startForeground(1, build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+            if (android.os.Build.VERSION.SDK_INT >= 29) startForeground(1, build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK); else startForeground(1, build());
         } else if (A_PP.equals(a)) ctl(playing ? "pause" : "play");
         else if (A_PREV.equals(a)) ctl("prev");
         else if (A_NEXT.equals(a)) ctl("next");
         else if (A_STOP.equals(a)) quit();
-        return START_STICKY;
+        return START_NOT_STICKY;
     }
 
     void ctl(String c) {
@@ -66,7 +66,7 @@ public class MusicService extends Service {
     }
 
     void update(String t, String a, boolean p) {
-        if (t == null || t.isEmpty()) t = "Música Libre";
+        if (t == null || t.isEmpty()) t = "PlayMusic";
         if (a == null) a = "";
         if (t.equals(title) && a.equals(artist) && p == playing) return;
         title = t; artist = a; playing = p;
@@ -100,7 +100,7 @@ public class MusicService extends Service {
                 .setSmallIcon(R.drawable.ic_notif)
                 .setContentTitle(title).setContentText(artist)
                 .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
-                .setColor(0xFF17A192)
+                .setColor(0xFF1ED760)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .addAction(act(R.drawable.ic_prev, "Anterior", A_PREV, 1))
                 .addAction(act(playing ? R.drawable.ic_pause : R.drawable.ic_play, playing ? "Pausa" : "Reproducir", A_PP, 2))
