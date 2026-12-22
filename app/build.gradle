@@ -11,11 +11,11 @@ android {
         applicationId 'com.hector.musicalibre'
         minSdk 26
         targetSdk 34
-        versionCode 14
-        versionName "4.1"
+        versionCode 15
+        versionName "4.2"
     }
     // Keep the test build separate from the previous debug signing identity.
-    buildTypes { debug { applicationIdSuffix '.native41' } }
+    buildTypes { debug { applicationIdSuffix '.native42' } }
     buildFeatures { compose true; buildConfig true }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

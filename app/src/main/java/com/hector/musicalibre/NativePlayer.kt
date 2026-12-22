@@ -200,6 +200,18 @@ class NativePlayer(private val host:MainActivity){
             else->p.seekTo(0)
         }
     }
+    private fun openRadio(t:Song){
+        val url="https://music.youtube.com/watch?v="+t.id+"&list=RDAMVM"+t.id
+        val intent=Intent(Intent.ACTION_VIEW,Uri.parse(url)).setPackage("com.google.android.apps.youtube.music")
+        try {
+            host.startActivity(intent)
+            control("pause")
+        } catch(e:android.content.ActivityNotFoundException){
+            val copy=host.getSystemService(android.content.ClipboardManager::class.java)
+            copy.setPrimaryClip(android.content.ClipData.newPlainText("Radio de YouTube Music",url))
+            android.widget.Toast.makeText(host,"YouTube Music no está instalada. Enlace copiado.",android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
     private fun play(t:Song){
         releaseFile();js("start("+t.json()+")")
     }
@@ -510,7 +522,7 @@ class NativePlayer(private val host:MainActivity){
                 if(local==null)heart(t)
             }
             if(local==null)LazyRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(9.dp)){
-                item{FilledTonalButton({play(t);panel=2}){Icon(Icons.Default.Radio,null,Modifier.size(19.dp));Text("  Crear radio")}}
+                item{FilledTonalButton({js("retryStation()");panel=2}){Icon(Icons.Default.Radio,null,Modifier.size(19.dp));Text("  Crear radio")}}
                 item{FilledTonalButton({panel=2}){Icon(Icons.Default.QueueMusic,null,Modifier.size(20.dp));Text("  Ver cola")}}
                 item{FilledTonalButton({
                     val intent=Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,"https://music.youtube.com/watch?v="+t.id)
@@ -558,6 +570,15 @@ class NativePlayer(private val host:MainActivity){
                         FilledTonalButton({scope.launch{dao.put(Entry("mix",q.first().id,json))}},enabled=!saved){
                             Icon(Icons.Default.PlaylistAdd,null);Text(if(saved)" Guardada" else " Guardar")
                         }
+                    }
+                }
+                Row(Modifier.fillMaxWidth().padding(horizontal=10.dp),verticalAlignment=Alignment.CenterVertically){
+                    if(q.size<=1&&!state.optBoolean("loading")){
+                        TextButton({js("retryStation()")}){Text("Reintentar")}
+                    }
+                    TextButton({openRadio(t)}){
+                        Icon(Icons.Default.OpenInNew,null,Modifier.size(16.dp))
+                        Text("  Radio en YouTube Music",fontSize=13.sp)
                     }
                 }
                 LazyColumn(Modifier.fillMaxSize(),state=list){

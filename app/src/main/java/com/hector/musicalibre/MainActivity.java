@@ -47,6 +47,11 @@ public class MainActivity extends androidx.activity.ComponentActivity {
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 if (!r.isForMainFrame()) return !"https".equals(r.getUrl().getScheme());
+                if ("playmusic".equals(r.getUrl().getScheme()) && HOME.equals(v.getUrl()) &&
+                        ("station".equals(r.getUrl().getHost())||"musicsearch".equals(r.getUrl().getHost()))){
+                    v.post(()->{if(!isDestroyed())requestMusic(r.getUrl());});
+                    return true;
+                }
                 if ("playmusic".equals(r.getUrl().getScheme()) && "mood".equals(r.getUrl().getHost())
                         && HOME.equals(v.getUrl())) {
                     v.post(()->{if(!isDestroyed())loadMood(r.getUrl());});
@@ -69,9 +74,9 @@ public class MainActivity extends androidx.activity.ComponentActivity {
                     try {
                         if (HOME.equals(u.toString()))
                             return new WebResourceResponse("text/html","UTF-8",getAssets().open("home.html"));
-                        if (("/search".equals(u.getPath()) || "/radio".equals(u.getPath())) && !r.isForMainFrame()
+                        if ("/search".equals(u.getPath()) && !r.isForMainFrame()
                                 && r.getRequestHeaders().keySet().stream().anyMatch("X-PlayMusic"::equalsIgnoreCase))
-                            return search(u.getQueryParameter("q"), "/radio".equals(u.getPath()));
+                            return search(u.getQueryParameter("q"));
                     } catch (UnknownHostException e) {return error("DNS");}
                     catch (SocketTimeoutException e) {return error("tiempo");}
                     catch (IOException e) {return error("conexion");}
@@ -239,11 +244,98 @@ public class MainActivity extends androidx.activity.ComponentActivity {
         return response("{\"error\":"+JSONObject.quote(code)+"}");
     }
 
-    WebResourceResponse search(String q, boolean radio) throws IOException {
-        if (q==null || q.length()>160 || (radio&&!q.matches("[a-zA-Z0-9_-]{11}"))) return error("consulta");
-        String endpoint = radio ? "watch?hl=es&v=" : "results?hl=es&search_query=";
-        String mix = radio ? "&list=RD"+q+"&start_radio=1" : "";
-        URL url=new URL("https://www.youtube.com/"+endpoint+Uri.encode(q)+mix);
+    private final class MusicRequest {
+        final int ticket;
+        final String seed;
+        final WebView view;
+        String script;
+        String previous="";
+        boolean done;
+        MusicRequest(int id,String track){
+            ticket=id;
+            seed=track;
+            view=new WebView(MainActivity.this);
+        }
+        void start(String query){
+            try(BufferedReader reader=new BufferedReader(new InputStreamReader(getAssets().open("readMusic.js"),StandardCharsets.UTF_8))){
+                StringBuilder code=new StringBuilder();
+                String line;
+                while((line=reader.readLine())!=null)code.append(line).append('\n');
+                script="("+code+")("+JSONObject.quote(seed)+")";
+            }catch(IOException e){finish("[]","formato");return;}
+            view.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            view.setFocusable(false);
+            view.setClickable(false);
+            root.addView(view,0,new android.widget.FrameLayout.LayoutParams(-1,-1));
+            WebSettings settings=view.getSettings();
+            settings.setJavaScriptEnabled(true);
+            settings.setAllowContentAccess(false);
+            settings.setAllowFileAccess(false);
+            settings.setDomStorageEnabled(true);
+            settings.setBlockNetworkImage(true);
+            settings.setMediaPlaybackRequiresUserGesture(true);
+            view.setWebViewClient(new WebViewClient(){
+                @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){
+                    if(!r.isForMainFrame())return false;
+                    if(r.getUrl().toString().startsWith("https://music.youtube.com/"))return false;
+                    handler.post(()->finish("[]","redireccion"));
+                    return true;
+                }
+                @Override public void onReceivedError(WebView v,WebResourceRequest r,WebResourceError e){
+                    if(r.isForMainFrame())handler.post(()->finish("[]",e.getErrorCode()==ERROR_HOST_LOOKUP?"DNS":"conexion"));
+                }
+                @Override public void onReceivedHttpError(WebView v,WebResourceRequest r,WebResourceResponse e){
+                    if(r.isForMainFrame())handler.post(()->finish("[]","HTTP "+e.getStatusCode()));
+                }
+            });
+            String path=seed.isEmpty()?"search?hl=es&q="+Uri.encode(query):"watch?v="+seed+"&list=RDAMVM"+seed+"&hl=es";
+            view.loadUrl("https://music.youtube.com/"+path);
+            handler.postDelayed(this::read,550);
+            handler.postDelayed(()->finish(previous.isEmpty()?"[]":previous,"sincola"),14500);
+        }
+        void read(){
+            if(done)return;
+            view.evaluateJavascript(script,json->{
+                if(done)return;
+                if(json!=null&&json.startsWith("[{")){
+                    if(json.equals(previous)){finish(json,"");return;}
+                    previous=json;
+                }
+                handler.postDelayed(this::read,500);
+            });
+        }
+        void finish(String rows,String reason){
+            if(done)return;
+            done=true;
+            if(this==radioPage)radioPage=null;
+            if(this==searchPage)searchPage=null;
+            root.removeView(view);
+            view.stopLoading();
+            view.destroy();
+            if(!isDestroyed())web.evaluateJavascript("catalogDone("+ticket+","+JSONObject.quote(rows)+","+JSONObject.quote(reason)+")",null);
+        }
+    }
+    private MusicRequest radioPage,searchPage;
+    void requestMusic(Uri uri){
+        String query=uri.getQueryParameter("q");
+        int ticket;
+        try{ticket=Integer.parseInt(uri.getQueryParameter("id"));}catch(Exception e){return;}
+        if(ticket<=0||query==null||query.length()>160)return;
+        if("station".equals(uri.getHost())){
+            if(!query.matches("[a-zA-Z0-9_-]{11}"))return;
+            if(radioPage!=null)radioPage.finish("[]","");
+            radioPage=new MusicRequest(ticket,query);
+            radioPage.start(query);
+        }else{
+            if(searchPage!=null)searchPage.finish("[]","");
+            searchPage=new MusicRequest(ticket,"");
+            searchPage.start(query);
+        }
+    }
+
+    WebResourceResponse search(String q) throws IOException {
+        if (q==null || q.length()>160) return error("consulta");
+        URL url=new URL("https://www.youtube.com/results?hl=es&search_query="+Uri.encode(q));
         for(int attempt=0;attempt<4;attempt++) {
             HttpURLConnection c=(HttpURLConnection)url.openConnection();
             c.setConnectTimeout(5000);
@@ -388,6 +480,8 @@ public class MainActivity extends androidx.activity.ComponentActivity {
         if(ready)web.evaluateJavascript("setForeground(true)",null);
     }
     @Override protected void onDestroy() {
+        if(radioPage!=null)radioPage.finish("[]","");
+        if(searchPage!=null)searchPage.finish("[]","");
         handler.removeCallbacksAndMessages(null);
         if(moodView!=null){root.removeView(moodView);moodView.destroy();moodView=null;}
         if(catalogView!=null){catalogView.destroy();catalogView=null;}

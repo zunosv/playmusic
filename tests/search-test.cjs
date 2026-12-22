@@ -20,11 +20,14 @@ typeAhead('bo');typeAhead('bot');typeAhead('botz');
 assert.deepEqual(results.map(t=>t.id),[botz.id]);
 await new Promise(done=>setTimeout(done,300));
 assert.equal(calls.length,1);assert.equal(results.length,5);
-start(botz);assert.equal(queue.length,1);await flush();
-assert.equal(queue.length,5);assert.equal(queue[0].id,botz.id);
-assert.notEqual(queue[1].artist,botz.artist);
-assert(!calls.some(url=>decodeURIComponent(url).includes('BOTZ canciones similares')));
-assert.equal(new Set(queue.map(t=>trackKey(t))).size,5);
+start(botz);assert.equal(queue.length,1);
+const stale=lookupId;start(two);
+catalogDone(stale,JSON.stringify(tracks));await flush();assert.deepEqual(queue,[two]);
+catalogDone(lookupId,JSON.stringify([two,tracks[4],tracks[3],tracks[4]]));await flush();
+assert.deepEqual(queue.map(t=>t.id),[two.id,tracks[4].id,tracks[3].id]);
+assert.equal(calls.length,1);
+retryStation();catalogDone(lookupId,'[]','sincola');await flush();
+assert.deepEqual(queue,[two]);assert.match(source,/pública/);
 const count=calls.length;typeAhead('botz');assert.equal(results.length,5);
 await new Promise(done=>setTimeout(done,300));assert.equal(calls.length,count);
 let finish;fetch=url=>new Promise(r=>finish=r);
@@ -32,5 +35,5 @@ const older=search('viejo');typeAhead('botz');
 finish({json:async()=>data([two])});await older;
 assert.equal(results[0].id,botz.id);
 typeAhead('');assert.equal(results.length,0);
-console.log('OK',queue.map(t=>t.title));process.exit(0)
+console.log('OK');process.exit(0)
 })()`)
