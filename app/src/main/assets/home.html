@@ -12,7 +12,7 @@ function render(){
 const controls=render,drawQueue=render;
 new MutationObserver(render).observe($('#msg'),{childList:true,subtree:true,characterData:true});
 function snapshot(){
- return {feed,feedState,categories,mood,results,notice,current,queue,playing,loading,source,repeat,shuffle,
+ return {feed,feedState,categories,mood,results,notice,searching,query,current,queue,playing,loading,source,repeat,shuffle,
          message:$('#msg').textContent,preview:preview.splice(0,20)}
 }
 function position(){
@@ -161,16 +161,108 @@ function extract(data){
  }
  walk(data.contents||data.response?.contents);return out
 }
+const cache=new Map(),pendingLookups=new Map();
+function normal(s){
+ return String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim()
+}
+function artistOf(t){
+ const channel=String(t.artist||'').replace(/\s*-\s*topic$|vevo$/i,'').trim();
+ const pieces=t.title.split(/\s+[-–—|]\s+/);
+ if(channel&&!/^youtube( music)?$/i.test(channel)&&!/^\d/.test(channel))return channel;
+ return pieces.length>1?pieces[0]:''
+}
+function trackKey(t,artist=''){
+ let title=t.title.replace(/\([^)]*\)|\[[^\]]*\]/g,' ');
+ title=normal(title).replace(/\b(feat|ft|featuring|prod by)\b.*$/,'');
+ for(const a of [artistOf(t),artist]){
+  const name=normal(a);
+  if(name)title=(' '+title+' ').split(' '+name+' ').join(' ').trim()
+ }
+ return title.replace(/\b(official|oficial|audio|lyrics?|letra|video|visualizer|remix|live|karaoke|cover|en vivo|sped up|slowed|reverb|hd|4k|version|music video|subtitulado|original)\b/g,' ').replace(/\s+/g,' ').trim()||normal(t.title)
+}
+function varied(rows,seed,max=25){
+ const uniqueRows=[],seen=new Set(),ids=new Set();
+ const author=seed?artistOf(seed):'',base=seed?trackKey(seed):'';
+ if(seed){ids.add(seed.id);seen.add(base)}
+ for(const t of rows){
+  if(ids.has(t.id))continue;
+  const key=trackKey(t,author);
+  if(seen.has(key)||seed&&base.length>=4&&(' '+key+' ').includes(' '+base+' '))continue;
+  seen.add(key);ids.add(t.id);uniqueRows.push(t)
+ }
+ const result=[];
+ let last=normal(author);
+ while(uniqueRows.length&&result.length<max){
+  const i=uniqueRows.findIndex(t=>normal(artistOf(t))!==last);
+  const t=uniqueRows.splice(i<0?0:i,1)[0];
+  result.push(t);last=normal(artistOf(t))
+ }
+ return result
+}
+function cached(path,q){
+ const key=path+':'+(path==='radio'?q:q.trim().toLowerCase()),entry=cache.get(key);
+ if(entry&&Date.now()-entry.time<600000)return entry.rows;
+ return null
+}
+function lookup(path,q){
+ const key=path+':'+(path==='radio'?q:q.trim().toLowerCase()),hit=cached(path,q);
+ if(hit)return Promise.resolve(hit);
+ if(pendingLookups.has(key))return pendingLookups.get(key);
+ const task=catalog(path,q).then(rows=>{
+  if(rows.length){
+   cache.delete(key);cache.set(key,{time:Date.now(),rows});
+   if(cache.size>40)cache.delete(cache.keys().next().value)
+  }
+  return rows
+ }).finally(()=>pendingLookups.delete(key));
+ pendingLookups.set(key,task);return task
+}
+function instant(q){
+ const terms=normal(q).split(' ').filter(Boolean);
+ if(!terms.length)return [];
+ const pool=[...results,...feed];
+ for(const data of cache.values())pool.push(...data.rows);
+ for(const entry of selections.values())pool.push(...entry.rows);
+ return varied(pool.filter(t=>{
+  const words=normal(t.title+' '+t.artist);
+  return terms.every(term=>words.includes(term))
+ }),null,8)
+}
+let searchTimer,searching=false;
+function typeAhead(raw){
+ clearTimeout(searchTimer);++serial;
+ const q=raw.trim();
+ query=q;tab='Buscar';notice='';searching=false;
+ if(!q||/^https?:/i.test(q)){results=[];render();return}
+ const hit=cached('search',q);
+ results=hit?varied(hit,null,27):instant(q);
+ if((!hit||results.length<5)&&q.length>=2){
+  searching=true;
+  searchTimer=setTimeout(()=>search(q),260)
+ }
+ render()
+}
 async function search(q){
+ clearTimeout(searchTimer);
  if(!q)return;
  const ticket=++serial;
- if(openLink(q)){notice='';results=[];render();return;}
- query=q;tab='Buscar';notice='Buscando…';results=[];render();
- const hits=await catalog('search',q);
+ if(openLink(q)){notice='';results=[];searching=false;render();return;}
+ query=q;tab='Buscar';notice='';searching=true;render();
+ const hits=await lookup('search',q);
  if(ticket!==serial)return;
- results=hits;
- notice=hits.length?'':hits.reason;
- render()
+ searching=false;
+ if(hits.length)results=varied(hits,null,27);
+ notice=hits.length||results.length?'':hits.reason||'Sin resultados en línea.';
+ render();
+ if(results.length&&results.length<5&&q.length>=3){
+  await new Promise(done=>setTimeout(done,320));
+  if(ticket!==serial||tab!=='Buscar')return;
+  const top=results[0];
+  const related=await lookup('radio',top.id);
+  if(ticket!==serial)return;
+  results=[top,...varied([...results.slice(1),...related],top,24)];
+  render()
+ }
 }
 let repeat=false,shuffle=false,seeking=false;
 let mixId=0,loading=false,source='';
@@ -214,35 +306,39 @@ async function catalog(path,key){
   const watch=data.contents?.twoColumnWatchNextResults||data.contents?.singleColumnWatchNextResults;
   const panel=path==='radio'?watch?.playlist?.playlist?.contents:null;
   const songs=panel?extract({contents:panel}):[];
-  const items=songs.some(t=>t.id!==key)?songs:extract(data);
+  const items=path==='radio'&&songs.length?unique([...songs,...extract(data)]):extract(data);
   if(items.length)return items;
   code=data.error||'formato'
  }catch(e){}
- if(path==='search'&&['formato','solicitud'].includes(code)){
+ if(path==='search'&&['formato','solicitud'].includes(code)&&query===key){
   const items=await renderedSearch(key);
   if(items.length)return items
  }
  const empty=[];empty.reason=explain(code);return empty
 }
 async function makeMix(song,token){
- const related=await catalog('radio',song.id);
- if(token!==mixId)return;
- const hits=related.filter(t=>t.id!==song.id);
- function update(rows){
-  queue=unique([song,...rows.filter(t=>t.id!==song.id)]).slice(0,25);
-  source=queue.length>1?'Basada en '+song.title:'Sin recomendaciones en línea';
-  loading=false;
+ const artist=artistOf(song);
+ let radio=[],extras=[],more=[],finished=0;
+ function refreshMix(){
+  if(token!==mixId)return;
+  const played=queue.slice(0,Math.max(0,queue.indexOf(current))+1);
+  const ids=new Set(played.map(t=>t.id));
+  const songs=varied([...radio,...more,...extras],song,24);
+  queue=[...played,...songs.filter(t=>!ids.has(t.id))].slice(0,25);
+  loading=queue.length===1&&finished<2;
+  source=queue.length>1?'Basada en '+song.title:loading?'Buscando canciones…':'Sin recomendaciones en línea';
   render()
  }
- if(hits.length)update(hits);
- if(hits.length>=5)return;
- const artist=song.artist==='YouTube'||song.artist==='YouTube Music'?'':song.artist;
- const key=[artist,song.title==='Enlace de YouTube'?'':song.title].filter(Boolean).join(' ');
- if(!key||related.reason?.includes('limitó')){update(hits);return}
- const more=await catalog('search',key+' canciones similares');
- if(token!==mixId)return;
- const ids=new Set([song.id,...hits.map(t=>t.id)]);
- update([...hits,...more.filter(t=>!ids.has(t.id))])
+ const primary=lookup('radio',song.id).then(rows=>{radio=rows;finished++;refreshMix()});
+ const secondary=(artist?lookup('search',artist+' éxitos y colaboraciones'):Promise.resolve([]))
+  .then(rows=>{extras=rows;finished++;refreshMix()});
+ await Promise.all([primary,secondary]);
+ if(token!==mixId||queue.length>=12||radio.reason?.includes('limitó'))return;
+ const other=queue.slice(1).map(artistOf).find(a=>a&&normal(a)!==normal(artist));
+ const term=other?other+' canciones populares':artist?artist+' artistas relacionados música':'';
+ if(!term)return;
+ more=await lookup('search',term);
+ refreshMix()
 }
 function report(active){
  playing=active;
@@ -250,6 +346,7 @@ function report(active){
  controls()
 }
 function start(t){
+ clearTimeout(searchTimer);++serial;searching=false;
  const token=++mixId;source="";
  queue=[t];
  loading=true;playTrack(t);makeMix(t,token)

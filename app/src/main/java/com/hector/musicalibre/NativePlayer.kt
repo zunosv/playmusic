@@ -121,6 +121,7 @@ class NativePlayer(private val host:MainActivity){
     }
     fun connected(){
         connected=true
+        if(query.isNotBlank())js("typeAhead("+query.quote()+")")
         read()
         val prefs=host.getPreferences(0)
         if(!prefs.getBoolean("roomImported",false))host.web.evaluateJavascript("legacy()"){raw->
@@ -377,15 +378,21 @@ class NativePlayer(private val host:MainActivity){
         }
         Column{
             heading("Buscar")
-            OutlinedTextField(query,{query=it.take(160)},Modifier.fillMaxWidth().padding(horizontal=16.dp),
+            OutlinedTextField(query,{
+                query=it.take(160)
+                js("typeAhead("+query.quote()+")")
+            },Modifier.fillMaxWidth().padding(horizontal=16.dp),
                 placeholder={Text("Canción, artista o enlace")},shape=CircleShape,singleLine=true,
                 keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),
                 keyboardActions=KeyboardActions(onSearch={submit()}),
-                trailingIcon={IconButton({submit()}){Icon(Icons.Default.Search,"Buscar")}})
-            val msg=state.optString("notice")
+                leadingIcon={IconButton({submit()}){Icon(Icons.Default.Search,"Buscar")}},
+                trailingIcon={if(query.isNotEmpty())IconButton({query="";js("typeAhead('')")}){Icon(Icons.Default.Close,"Limpiar")}})
+            val matching=state.optString("query")==query.trim()
+            if(matching&&state.optBoolean("searching"))LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal=24.dp,vertical=8.dp))
+            val msg=if(matching)state.optString("notice")else ""
             if(msg.isNotEmpty())Text(msg,Modifier.padding(16.dp),color=muted)
             LazyColumn(contentPadding=PaddingValues(vertical=10.dp)){
-                items(state.optJSONArray("results").songs()){t->trackRow(t){play(t)}}
+                if(matching)items(state.optJSONArray("results").songs(),key={it.id}){t->trackRow(t){focus.clearFocus();play(t)}}
             }
         }
     }
