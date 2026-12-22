@@ -34,6 +34,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.input.nestedscroll.*
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
@@ -188,7 +192,7 @@ class NativePlayer(private val host:MainActivity){
             }
             override fun onPlayerError(e:PlaybackException){if(p===exo)error="No se pudo abrir este audio."}
         })
-        p.setMediaItem(MediaItem.fromUri(uri));p.prepare();p.play();sync();panel=1
+        p.setMediaItem(MediaItem.fromUri(uri));p.prepare();p.play();sync();settle(1)
     }
     fun link(value:String){releaseFile();js("openLink("+value.quote()+")")}
     fun control(action:String){
@@ -219,7 +223,7 @@ class NativePlayer(private val host:MainActivity){
         releaseFile();js("playList("+items.json()+","+index+","+label.quote()+")")
     }
     private fun close(){
-        releaseFile();js("stopTrack()");panel=0
+        releaseFile();js("stopTrack()");settle(0)
         host.publish(null,null,false)
     }
     fun dispose(){disposed=true;releaseFile();db.close()}
@@ -315,7 +319,7 @@ class NativePlayer(private val host:MainActivity){
                     Row(horizontalArrangement=Arrangement.spacedBy(5.dp)){
                         for(t in line){
                             Box(Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape(9.dp)).clickable{play(t)}){
-                                art(t,Modifier.fillMaxSize())
+                                Crossfade(t,animationSpec=tween(240),label="Recientes"){item->art(item,Modifier.fillMaxSize())}
                                 Text(t.title,Modifier.align(Alignment.BottomStart).fillMaxWidth().background(
                                     Brush.verticalGradient(listOf(Color.Transparent,Color(0xE6000000))))
                                     .padding(start=8.dp,end=7.dp,top=18.dp,bottom=7.dp),
@@ -339,6 +343,12 @@ class NativePlayer(private val host:MainActivity){
         val songs=remember(state){state.optJSONArray("feed").songs()}
         val mood=state.optString("mood")
         val names=state.optJSONArray("categories")
+        val recent=remember(library){
+            library.asSequence().filter{it.kind=="recent"}.sortedByDescending{it.stamp}
+                .mapNotNull{runCatching{JSONObject(it.json).song()}.getOrNull()}
+                .distinctBy{it.id}.take(27).toList()
+        }
+        val grid=if(mood.isBlank())recent else songs
         val title=mood.ifEmpty{"Mixes de canciones"}
         val message=state.optString("feedState","Cargando música…")
         val scroll=rememberLazyListState()
@@ -360,12 +370,18 @@ class NativePlayer(private val host:MainActivity){
                 }
             }
             LazyColumn(Modifier.fillMaxSize(),state=scroll){
+                if(grid.isNotEmpty())item(key="covers"){
+                    key(mood){shelves(grid)}
+                }else if(mood.isBlank()){
+                    item{Text("Tus últimas canciones aparecerán aquí cuando las escuches.",
+                        Modifier.padding(16.dp,12.dp),color=muted,fontSize=14.sp)}
+                }
                 if(songs.isEmpty())item{
-                    if(message.startsWith("Cargando"))loadingTiles()
+                    if(message.startsWith("Cargando")&&grid.isEmpty())loadingTiles()
                     Text(message,Modifier.padding(16.dp),color=muted)
                     if(connected&&!message.startsWith("Cargando"))TextButton({js("refresh(true)")}){Text("Reintentar")}
                 }else{
-                    item{key(mood){shelves(songs)}}
+
                     item{
                         Row(Modifier.fillMaxWidth().padding(16.dp,8.dp),verticalAlignment=Alignment.CenterVertically){
                             Text(title,Modifier.weight(1f),fontWeight=FontWeight.Bold,fontSize=20.sp,letterSpacing=(-.5).sp)
@@ -428,7 +444,7 @@ class NativePlayer(private val host:MainActivity){
                     }
                     if(kind=="mix")items(entries){entry->
                         val songs=JSONArray(entry.json).songs()
-                        if(songs.isNotEmpty())Row(Modifier.fillMaxWidth().clickable{playlist(songs,0,songs.first().title);panel=2}
+                        if(songs.isNotEmpty())Row(Modifier.fillMaxWidth().clickable{playlist(songs,0,songs.first().title);settle(2)}
                             .padding(16.dp,7.dp),verticalAlignment=Alignment.CenterVertically){
                             art(songs.first(),Modifier.size(54.dp))
                             metadata(songs.first().copy(artist="${songs.size} canciones",duration=""),Modifier.weight(1f).padding(horizontal=12.dp))
@@ -445,18 +461,85 @@ class NativePlayer(private val host:MainActivity){
             }
         }
     }
-    private fun Modifier.swipes(t:Song,large:Boolean)=pointerInput(t.id,large,panel){
-        val threshold=46.dp.toPx()
-        var x=0f
-        var y=0f
-        detectDragGestures(onDragStart={x=0f;y=0f},onDragEnd={
-            if(kotlin.math.abs(x)>kotlin.math.abs(y)){
-                if(local==null&&x>threshold)control("prev")
-                if(local==null&&x< -threshold)control("next")
-            }else if(y>threshold)panel=if(panel==2)1 else 0
-            else if(y< -threshold)panel=if(large&&local==null)2 else 1
-        }){change,delta->change.consume();x+=delta.x;y+=delta.y}
+    // 0 = principal, 1 = portada, 2 = radio. Both directions share one position.
+    private var sheetPosition by mutableFloatStateOf(0f)
+    private var sheetHeight=1f
+    private var settlement:Job?=null
+    private var gestureStart=0
+    private var pullActive=false
+    private fun settle(target:Int,velocity:Float=0f){
+        settlement?.cancel()
+        val dest=target.coerceIn(0,if(local==null)2 else 1)
+        panel=dest
+        settlement=scope.launch{
+            animate(
+                initialValue=sheetPosition,targetValue=dest.toFloat(),
+                initialVelocity=velocity.coerceIn(-3f,3f),
+                animationSpec=spring(dampingRatio=1f,stiffness=260f)
+            ){value,_->sheetPosition=value.coerceIn(0f,2f)}
+            sheetPosition=dest.toFloat()
+        }
     }
+    private fun beginPull(){
+        settlement?.cancel()
+        gestureStart=panel
+        pullActive=true
+    }
+    private fun pull(dy:Float){
+        val low=(gestureStart-1).coerceAtLeast(0)
+        val high=(gestureStart+1).coerceAtMost(if(local==null)2 else 1)
+        sheetPosition=(sheetPosition-dy/sheetHeight).coerceIn(low.toFloat(),high.toFloat())
+    }
+    private fun endPull(velocityY:Float=0f,cancel:Boolean=false){
+        if(!pullActive)return
+        pullActive=false
+        val velocity=-velocityY/sheetHeight
+        val distance=sheetPosition-gestureStart
+        val step=when{
+            cancel->0
+            velocity>0.85f&&distance>0.02f->1
+            velocity< -0.85f&&distance< -0.02f->-1
+            distance>.16f->1
+            distance< -.16f->-1
+            else->0
+        }
+        settle(gestureStart+step,if(step==0)0f else velocity)
+    }
+    private fun Modifier.swipes(t:Song,large:Boolean)=pointerInput(t.id,large){
+        val threshold=44.dp.toPx()
+        var horizontal=false
+        var started=false
+        var x=0f
+        val tracker=androidx.compose.ui.input.pointer.util.VelocityTracker()
+        try{
+            detectDragGestures(
+                onDragStart={started=false;x=0f;tracker.resetTracking()},
+                onDragCancel={if(started&&!horizontal)endPull(cancel=true);started=false},
+                onDragEnd={
+                    if(started&&horizontal&&local==null){
+                        if(x>threshold)control("prev")
+                        if(x< -threshold)control("next")
+                    }else if(started)endPull(tracker.calculateVelocity().y)
+                    started=false
+                }
+            ){change,d->
+                if(!started){
+                    started=true
+                    horizontal=kotlin.math.abs(d.x)>kotlin.math.abs(d.y)
+                    if(!horizontal)beginPull()
+                }
+                change.consume()
+                tracker.addPosition(change.uptimeMillis,change.position)
+                if(horizontal)x+=d.x else pull(d.y)
+            }
+        }finally{if(started&&!horizontal)endPull(cancel=true)}
+    }
+    private fun Modifier.layerAt(level:Int,color:Color):Modifier=fillMaxSize()
+        .graphicsLayer{
+            val p=sheetPosition-level
+            translationY=if(p<0f)-p*size.height else -p*size.height*.065f
+            clip=true
+        }.background(Brush.verticalGradient(listOf(color,lerp(color,Color.Black,.72f))))
     @Composable private fun transport(big:Boolean){
         val loop=if(local==null)state.optBoolean("repeat") else fileLoop
         val multiple=local==null&&state.optJSONArray("queue").let{(it?.length()?:0)>1}
@@ -483,7 +566,7 @@ class NativePlayer(private val host:MainActivity){
     }
     @Composable private fun mini(t:Song,color:Color){
         Column(Modifier.background(lerp(Color.Black,color,.38f)).swipes(t,false)){
-            Row(Modifier.fillMaxWidth().clickable{panel=1}.padding(start=14.dp,end=6.dp,top=8.dp,bottom=8.dp),
+            Row(Modifier.fillMaxWidth().clickable{settle(1)}.padding(start=14.dp,end=6.dp,top=8.dp,bottom=8.dp),
                 verticalAlignment=Alignment.CenterVertically){
                 Crossfade(t,label="Portada pequeña"){art(it,Modifier.size(46.dp))}
                 metadata(t,Modifier.weight(1f).padding(horizontal=10.dp))
@@ -503,7 +586,7 @@ class NativePlayer(private val host:MainActivity){
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=18.dp),
             horizontalAlignment=Alignment.CenterHorizontally){
             Row(Modifier.fillMaxWidth().swipes(t,true),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
-                IconButton({panel=0}){Icon(Icons.Default.KeyboardArrowDown,"Minimizar",Modifier.size(30.dp))}
+                IconButton({settle(0)}){Icon(Icons.Default.KeyboardArrowDown,"Minimizar",Modifier.size(30.dp))}
                 Icon(Icons.Default.Headphones,"Audio",Modifier.background(Color.Black.copy(.22f),CircleShape).padding(9.dp))
                 IconButton({close()}){Icon(Icons.Default.Close,"Cerrar reproductor")}
             }
@@ -522,8 +605,8 @@ class NativePlayer(private val host:MainActivity){
                 if(local==null)heart(t)
             }
             if(local==null)LazyRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(9.dp)){
-                item{FilledTonalButton({js("retryStation()");panel=2}){Icon(Icons.Default.Radio,null,Modifier.size(19.dp));Text("  Crear radio")}}
-                item{FilledTonalButton({panel=2}){Icon(Icons.Default.QueueMusic,null,Modifier.size(20.dp));Text("  Ver cola")}}
+                item{FilledTonalButton({js("retryStation()");settle(2)}){Icon(Icons.Default.Radio,null,Modifier.size(19.dp));Text("  Crear radio")}}
+                item{FilledTonalButton({settle(2)}){Icon(Icons.Default.QueueMusic,null,Modifier.size(20.dp));Text("  Ver cola")}}
                 item{FilledTonalButton({
                     val intent=Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,"https://music.youtube.com/watch?v="+t.id)
                     host.startActivity(Intent.createChooser(intent,"Compartir canción"))
@@ -539,7 +622,7 @@ class NativePlayer(private val host:MainActivity){
                 Text(time(pos),color=muted,fontSize=12.sp);Text(time(total),color=muted,fontSize=12.sp)
             }
             transport(true)
-            if(local==null)Column(Modifier.fillMaxWidth().clickable{panel=2}.padding(vertical=10.dp),horizontalAlignment=Alignment.CenterHorizontally){
+            if(local==null)Column(Modifier.fillMaxWidth().swipes(t,true).clickable{settle(2)}.padding(vertical=10.dp),horizontalAlignment=Alignment.CenterHorizontally){
                 grabber()
                 Text(if(state.optBoolean("loading"))"Buscando canciones…" else state.optString("source").ifBlank{"A continuación"},
                     maxLines=1,overflow=TextOverflow.Ellipsis,fontSize=14.sp,fontWeight=FontWeight.SemiBold)
@@ -553,12 +636,31 @@ class NativePlayer(private val host:MainActivity){
         val unit=with(LocalDensity.current){64.dp.toPx()}
         var moving by remember{mutableStateOf("")}
         var delta by remember{mutableFloatStateOf(0f)}
-        LaunchedEffect(t.id){val i=q.indexOfFirst{it.id==t.id};if(i>=0)list.scrollToItem(i)}
+        val pullDown=remember(list){
+            object:NestedScrollConnection{
+                private var engaged=false
+                override fun onPreScroll(available:Offset,source:NestedScrollSource):Offset{
+                    if(source!=NestedScrollSource.Drag||panel!=2)return Offset.Zero
+                    if(!engaged&&available.y>0&&!list.canScrollBackward){
+                        beginPull();engaged=true
+                    }
+                    if(!engaged)return Offset.Zero
+                    pull(available.y)
+                    return Offset(0f,available.y)
+                }
+                override suspend fun onPreFling(available:Velocity):Velocity{
+                    if(!engaged)return Velocity.Zero
+                    engaged=false;endPull(available.y)
+                    return available
+                }
+            }
+        }
+        LaunchedEffect(t.id){val i=q.indexOfFirst{it.id==t.id};if(i>=0&&i<q.size)list.animateScrollToItem(i)}
         Column(Modifier.fillMaxSize()){
             mini(t,color)
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart=22.dp,topEnd=22.dp)).background(color.copy(.36f))){
-                Box(Modifier.clickable{panel=1}.swipes(t,true)){grabber()}
-                Row(Modifier.padding(horizontal=16.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
+                Box(Modifier.clickable{settle(1)}.swipes(t,true)){grabber()}
+                Row(Modifier.swipes(t,true).padding(horizontal=16.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
                     Column(Modifier.weight(1f)){
                         Text("Reproduciendo desde",color=muted,fontSize=13.sp)
                         Text(if(state.optBoolean("loading"))"Buscando canciones…" else state.optString("source").ifBlank{"Cola de reproducción"},
@@ -581,7 +683,7 @@ class NativePlayer(private val host:MainActivity){
                         Text("  Radio en YouTube Music",fontSize=13.sp)
                     }
                 }
-                LazyColumn(Modifier.fillMaxSize(),state=list){
+                LazyColumn(Modifier.fillMaxSize().nestedScroll(pullDown),state=list){
                     itemsIndexed(q,key={_,s->s.id}){i,s->
                         val active=t.id==s.id
                         val tile=if(active)Color.White.copy(.105f)else Color.Transparent
@@ -636,11 +738,13 @@ class NativePlayer(private val host:MainActivity){
             val holder=rememberSaveableStateHolder()
             var base by remember{mutableStateOf(dusk)}
             val color by animateColorAsState(base,tween(480),label="Color de portada")
-            val background=if(panel==0)dusk else color
-            SideEffect{host.window.statusBarColor=background.toArgb()}
-            LaunchedEffect(t?.id){
-                base=if(t==null)dusk else tone(t)
+            LaunchedEffect(panel,t==null){
+                if(t==null){settlement?.cancel();sheetPosition=0f;pullActive=false}
+                else if(!pullActive&&settlement?.isActive!=true&&sheetPosition!=panel.toFloat())settle(panel)
             }
+            val background by animateColorAsState(if(panel==0)dusk else color,tween(300),label="Barra")
+            SideEffect{host.window.statusBarColor=background.toArgb()}
+            LaunchedEffect(t?.id){base=if(t==null)dusk else tone(t)}
             LaunchedEffect(t?.id,playing,panel){
                 while(isActive&&t!=null){
                     updatePosition()
@@ -650,36 +754,36 @@ class NativePlayer(private val host:MainActivity){
             }
             BackHandler{
                 when{
-                    panel>0->panel--
+                    panel>0->settle(panel-1)
                     screen!=0->page(0)
                     state.optString("mood").isNotEmpty()->js("mood='';refresh()")
                     else->host.moveTaskToBack(true)
                 }
             }
+            val showPlayer by remember{derivedStateOf{sheetPosition>0f||panel>0}}
+            val showQueue by remember{derivedStateOf{sheetPosition>1f||panel==2}}
             Surface(Modifier.fillMaxSize(),color=Color.Black,contentColor=Color.White){
-                val gradient=if(panel==0)listOf(dusk,Color(0xFF0D1113),Color.Black,Color.Black)
-                    else listOf(color,lerp(color,Color.Black,.72f))
-                Column(Modifier.fillMaxSize().background(Brush.verticalGradient(gradient))){
-                    val msg=if(local!=null)error else state.optString("message")
-                    if(msg.isNotBlank())Text(msg,Modifier.padding(10.dp),color=muted,fontSize=13.sp)
-                    AnimatedContent(targetState=if(t==null)0 else panel,transitionSpec={
-                        val direction=if(targetState>initialState)1 else -1
-                        (fadeIn(tween(190))+slideInVertically(tween(240)){direction*it/4}) togetherWith
-                            (fadeOut(tween(130))+slideOutVertically(tween(200)){-direction*it/5})
-                    },label="Reproductor"){level->
-                        if(level==1&&t!=null)full(t)
-                        else if(level==2&&t!=null)queue(t,color)
-                        else if(level==0)Column(Modifier.fillMaxSize()){
-                            Box(Modifier.weight(1f).fillMaxWidth()){
-                                Crossfade(screen,animationSpec=tween(160),label="Pestaña"){index->
-                                    holder.SaveableStateProvider(index){
-                                        when(index){0->home();1->search();else->collection()}
-                                    }
+                Box(Modifier.fillMaxSize().onSizeChanged{sheetHeight=it.height.coerceAtLeast(1).toFloat()}){
+                    Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(dusk,Color(0xFF0D1113),Color.Black,Color.Black)))){
+                        Box(Modifier.weight(1f).fillMaxWidth()){
+                            Crossfade(screen,animationSpec=tween(160),label="Pestaña"){index->
+                                holder.SaveableStateProvider(index){
+                                    when(index){0->home();1->search();else->collection()}
                                 }
                             }
-                            if(t!=null)mini(t,color)
-                            navigation()
                         }
+                        if(t!=null)mini(t,color)
+                        navigation()
+                    }
+                    if(t!=null&&showPlayer){
+                        Box(Modifier.layerAt(1,color)){full(t)}
+                    }
+                    if(t!=null&&showQueue&&local==null){
+                        Box(Modifier.layerAt(2,lerp(color,Color.Black,.55f))){queue(t,color)}
+                    }
+                    val msg=if(local!=null)error else state.optString("message")
+                    AnimatedVisibility(msg.isNotBlank(),modifier=Modifier.align(Alignment.TopCenter).padding(top=52.dp)){
+                        Text(msg,Modifier.background(Color.Black.copy(.88f),RoundedCornerShape(14.dp)).padding(10.dp),color=muted,fontSize=13.sp)
                     }
                 }
             }

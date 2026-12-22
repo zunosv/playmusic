@@ -1,8 +1,9 @@
-PlayMusic 4.2 • Android 8+
+PlayMusic 4.3 • Android 8+
 Versión de prueba independiente. GitHub Actions > Build APK > MusicaLibre-APK. Compilación local con JDK 17, Gradle 8.7 y Android SDK 34.
 
 En Principal, desliza las páginas de portadas. Toca un tema para iniciar una radio o usa Reproducir todo para mantener el orden. Se prioriza el último ambiente visitado al precargar. El ahorro de datos del navegador, si está disponible, desactiva la precarga.
 Desliza el reproductor pequeño hacia arriba para abrirlo. Desliza hacia los lados para cambiar de tema. En la portada, desliza hacia arriba para abrir la cola o hacia abajo para minimizar. Arrastra el tirador de una fila y suéltalo en otra posición. La cruz quita temas pendientes. Guarda la cola para volver a escucharla desde Biblioteca.
-Biblioteca usa Room para listas, favoritos e historial. Coil almacena portadas en memoria y disco. La edición 4.2 usa una biblioteca propia con el identificador com.hector.musicalibre.native42. No importa datos de otras instalaciones.
+Biblioteca usa Room para listas, favoritos e historial. Coil almacena portadas en memoria y disco. La edición 4.3 usa una biblioteca propia con el identificador com.hector.musicalibre.native43. No importa datos de otras instalaciones.
 Interfaz original en Kotlin y Compose. Usa Media3 para archivos del dispositivo. Las consultas públicas y la reproducción integrada de YouTube requieren WebView e internet. Los resultados pueden variar y no se sustituyen por música local. El proveedor puede limitar el segundo plano, la inserción o la disponibilidad de un tema. El filtro de dominios no elimina necesariamente los anuncios.
 Buscar ofrece coincidencias del catálogo consultado y pide resultados en línea después de dos caracteres. La radio consulta la cola pública de YouTube Music. Conserva el orden y elimina identificadores duplicados. La selección pública puede diferir de tu cuenta. En Ver cola puedes abrir la radio en la app oficial.
+Principal muestra hasta 27 temas recientes de esta instalación, de nueve en nueve, sobre los mixes. Las categorías conservan las selecciones públicas. El gesto vertical sigue al dedo en portada, minirreproductor y tirador. Al llegar al inicio de la cola, tira hacia abajo para volver. Los gestos cortos regresan al punto de partida.
